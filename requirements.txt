@@ -2,3 +2,9 @@
 # Floor is a code-level requirement: per-glyph CJK font fallback needs >=3.6.
 # pip picks a Python-appropriate version automatically (3.14 -> 3.11.x, 3.10 -> 3.10.x).
 matplotlib>=3.7
+
+# GUI (gui.py: the chart list and the chatbot wizard)
+# "Essentials" is the core Qt widgets only, to keep the download smaller; it is
+# still a large download (100 MB or more), so allow time on a slow network.
+# LGPL - fine for internal use.
+PySide6-Essentials>=6.5

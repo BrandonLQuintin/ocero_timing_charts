@@ -14,9 +14,12 @@ exported to CSV locally. Describe a chart to the chatbot using the prompt in
 
 | File/folder      | Purpose                                              |
 |------------------|------------------------------------------------------|
+| `start_gui.bat`  | Launch the GUI (double-click; opens a window)        |
+| `gui.py`, `gui/` | GUI: chart list, chatbot wizard, preview             |
+| `chartworker.py` | Separate process the GUI uses to check, render, export |
 | `chatbot.md`     | The prompt to paste into Copilot (see its header)    |
 | `timing_charts/` | One `timingchart_<name>.py` per chart (gitignored)   |
-| `charts.py`      | Lists charts, opens preview, saves CSVs              |
+| `charts.py`      | TUI: lists charts, opens preview, saves CSVs         |
 | `chartlib.py`    | Chart builder + rendering + CSV engine               |
 
 ## One-time setup (Windows, Python 3.10 or newer)
@@ -52,6 +55,14 @@ Notes:
 Verify the setup: `python charts.py` should list your charts and open a preview
 window when you select one. (A fresh copy of this repo has no charts yet —
 generate your first one via `chatbot.md`.)
+
+## GUI (Japanese)
+
+A window-based GUI covers the same workflow without a terminal: a list of
+saved charts, and a three-step wizard (describe the chart → copy the prompt
+for your chatbot → paste the code back) that checks the result and saves the
+CSV. Start it with `start_gui.bat` or `python gui.py`. The interface is
+Japanese only; see [README.ja.md](README.ja.md) for the walkthrough.
 
 ## Daily usage
 

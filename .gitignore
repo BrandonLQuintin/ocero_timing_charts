@@ -11,3 +11,6 @@ timing_charts/
 # Tooling caches
 .pytest_cache/
 .ruff_cache/
+
+# Written by gui.py when something goes wrong at startup (see README.ja.md)
+gui_error.log

@@ -407,13 +407,13 @@ def save_csv(data, path):
 
 # -- rendering -----------------------------------------------------------------
 
-def render_chart(data, save_path=None):
-    """Draw the chart and open an interactive preview window (or save to a file).
+def build_figure(data):
+    """Build (but don't show or save) the matplotlib Figure for a validated chart.
 
     Digital signals are drawn as step-waveform lanes; analog signals as curves
     and DAC outputs as discrete steps. All lanes share the same time axis.
-    save_path is a test hook for headless rendering; the menu itself never
-    writes image files.
+    Shared by render_chart() and the GUI's worker (chartworker.py), so the
+    preview window and the saved picture come from the same drawing code.
     """
     _configure_fonts()
     signals = data["signals"]
@@ -444,6 +444,16 @@ def render_chart(data, save_path=None):
     axes[-1].set_xlabel("time (s)")
     axes[-1].set_xlim(t_start - pad, t_end + pad)
     fig.suptitle(str(data["title"]))
+    return fig
+
+
+def render_chart(data, save_path=None):
+    """Draw the chart and open an interactive preview window (or save to a file).
+
+    save_path is a headless hook (the TUI menu itself never writes image files;
+    the GUI goes through chartworker.py instead).
+    """
+    fig = build_figure(data)
     if save_path:
         fig.savefig(save_path, dpi=110)
         plt.close(fig)
