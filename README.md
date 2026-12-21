@@ -3,68 +3,95 @@
 English | [日本語](README.ja.md)
 
 **A timechart maker for people who don't have AI coding tools at work — just a
-browser chatbot (Copilot web, ChatGPT, ...) and Python 3.10+ installed.**
+browser chatbot (Copilot web, ChatGPT, ...). On Windows, the released
+`TimingCharts.exe` runs without Python.**
 
 Timing diagrams (digital waveforms + analog curves) written by AI, previewed and
 exported to CSV locally. Describe a chart to the chatbot using the prompt in
-`chatbot.md`, drop the generated `.py` file into `timing_charts/`, and use
-`charts.py` to preview it and save CSVs.
+`chatbot.md`; the app checks the generated `.py` file, previews it and saves
+CSVs. Nothing leaves the machine: the app only puts text on the clipboard.
+
+## Windows: download and run
+
+1. Download `TimingCharts-<version>-win-x64.zip` from
+   [Releases](https://github.com/BrandonLQuintin/ocero_timing_charts/releases).
+2. Extract the **whole** zip into a folder. `_internal` next to the exe is part
+   of the program: the exe alone does not run (nor does it from inside the zip).
+3. Double-click `TimingCharts.exe`.
+
+The interface is Japanese; [README.ja.md](README.ja.md) has the walkthrough.
+
+- **"Windows protected your PC"** — the exe is not code-signed. Choose
+  *More info* → *Run anyway*. (IT can allow-list it instead.)
+- **Where the files are** — charts and CSVs are kept in
+  `%LOCALAPPDATA%\TimingCharts\timing_charts`; 「フォルダを開く」 on the list page
+  opens that folder. (`gui_error.log` sits one level up, in
+  `%LOCALAPPDATA%\TimingCharts`.) For a portable copy that keeps everything
+  next to the program, create an empty `timing_charts` folder next to the exe
+  before the first start: it is used from then on.
+- **Checking a PC** — in Command Prompt, run
+  `start /wait TimingCharts.exe --smoke-test --result check.json`. It starts the
+  app, checks a chart through its worker, saves a CSV and quits;
+  `"ok": true` in `check.json` means everything works on that machine. (Without
+  `start /wait`, Command Prompt does not wait for a windowed program.)
 
 ## Layout
 
-| File/folder      | Purpose                                              |
-|------------------|------------------------------------------------------|
-| `start_gui.bat`  | Launch the GUI (double-click; opens a window)        |
-| `gui.py`, `gui/` | GUI: chart list, chatbot wizard, preview             |
-| `chartworker.py` | Separate process the GUI uses to check, render, export |
-| `chatbot.md`     | The prompt to paste into Copilot (see its header)    |
-| `timing_charts/` | One `timingchart_<name>.py` per chart (gitignored)   |
-| `charts.py`      | TUI: lists charts, opens preview, saves CSVs         |
-| `chartlib.py`    | Chart builder + rendering + CSV engine               |
+| File/folder         | Purpose                                                      |
+|---------------------|--------------------------------------------------------------|
+| `packaging/`        | The Windows release: `TimingCharts.spec` (PyInstaller), `timingcharts.py` (the exe's entry point), `notices.py`, `README.txt` (shipped in the zip) |
+| `.github/workflows/`| `release.yml` (builds the exe; a `v*` tag makes a draft release), `ci.yml` (tests) |
+| `gui.py`, `gui/`    | GUI: chart list, chatbot wizard, preview                     |
+| `chartworker.py`    | Separate process the GUI uses to check, render, export       |
+| `chatbot.md`        | The prompt to paste into Copilot (see its header)            |
+| `timing_charts/`    | One `timingchart_<name>.py` per chart (gitignored)           |
+| `charts.py`         | TUI (from source): lists charts, opens preview, saves CSVs   |
+| `chartlib.py`       | Chart builder + rendering + CSV engine                       |
 
-## One-time setup (Windows, Python 3.10 or newer)
+## Releasing (maintainers)
 
-From the repo root.
+The exe is built by `.github/workflows/release.yml` on a GitHub-hosted Windows
+runner, not on a developer's machine — Windows executables can only be built
+on Windows. It is free while the repository is public.
 
-**In cmd:**
-```bat
+1. Set the version in `gui/__init__.py` (`__version__`) and update the docs.
+2. Push a tag that matches it:
+   `git tag -a v1.0.0 -m "First release" && git push origin v1.0.0`.
+3. The workflow builds the exe, runs the smoke test on it, and attaches
+   `TimingCharts-<version>-win-x64.zip` and its `.sha256` to a **draft** release.
+4. Try the zip on a Windows PC, then publish the draft under *Releases*.
+
+*Run workflow* on the Actions page, when run on a branch, builds the same zip
+as a plain artifact of the run without creating a release — use it to try a
+change out.
+
+## Running from source
+
+For Linux and macOS, for the TUI (`charts.py`), and for development.
+Python 3.10 or newer.
+
+```bash
 python -m venv .venv
-.venv\Scripts\activate.bat
+. .venv/bin/activate            # Windows cmd: .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-**In PowerShell:**
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
+`python gui.py` opens the window; `python charts.py` is the TUI. The tests:
+`pip install -r requirements-dev.txt && python -m pytest`.
 
-Notes:
+Notes for Windows:
+
 - Prefer the `py` launcher? Use `py -3.10 -m venv .venv` (any installed version
   works; nothing here requires exactly 3.10).
-- Tested with Python 3.14 on Windows and Fedora Linux.
-- PowerShell only: if `Activate.ps1` is blocked with a script-execution error,
-  run this once, then retry:
+- In PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. If that is blocked
+  with a script-execution error, run this once, then retry:
   `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
-- The venv is active when your prompt starts with `(.venv)`. If it doesn't,
-  STOP — the install steps above would go into your global Python instead.
+- The venv is active when your prompt starts with `(.venv)`. If it doesn't, STOP —
+  the install step above would go into your global Python instead.
+- `python packaging/timingcharts.py` starts the same code the exe starts.
 
-Verify the setup: `python charts.py` should list your charts and open a preview
-window when you select one. (A fresh copy of this repo has no charts yet —
-generate your first one via `chatbot.md`.)
-
-## GUI (Japanese)
-
-A window-based GUI covers the same workflow without a terminal: a list of
-saved charts, and a three-step wizard (describe the chart → copy the prompt
-for your chatbot → paste the code back) that checks the result and saves the
-CSV. Start it with `start_gui.bat` or `python gui.py`. The interface is
-Japanese only; see [README.ja.md](README.ja.md) for the walkthrough.
-
-## Daily usage
+## Usage (TUI)
 
 1. Open `chatbot.md` and follow its header: describe your chart to Copilot,
    paste the prompt, save the result as `timing_charts/timingchart_<name>.py`.
@@ -91,6 +118,26 @@ time,clk,sin
 ```
 
 ## Troubleshooting
+
+**The exe**
+
+- **"Windows protected your PC"** — see above: *More info* → *Run anyway*.
+- **Double-clicking does nothing, or an error about a missing DLL** — the zip
+  was not extracted completely, or the exe was started from inside the zip.
+  Extract the whole zip into a new folder; `_internal` must sit next to the exe.
+- **「チャートをチェックする準備ができていません」, or an error right at
+  startup** — a file of the program is missing or was taken away; the dialog's
+  詳細 (details) line says which. Extract the zip again into a new folder, and check
+  whether a security program quarantined something. (An unexpected error at
+  startup is also written to `%LOCALAPPDATA%\TimingCharts\gui_error.log`.)
+- **Where did my charts and CSVs go?** — in
+  `%LOCALAPPDATA%\TimingCharts\timing_charts`. 「フォルダを開く」 on the list page
+  opens it.
+- **Is this PC set up correctly at all?** — run
+  `start /wait TimingCharts.exe --smoke-test --result check.json` and look at
+  the file.
+
+**From source**
 
 - **A chart shows an ✗ error in the list** — the file is malformed. Paste the
   exact error message into your Copilot chat and ask it to regenerate the

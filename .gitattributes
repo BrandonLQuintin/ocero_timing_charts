@@ -1,2 +1,0 @@
-# Windows batch files must have CRLF endings: cmd.exe can mis-parse LF-only .bat files.
-*.bat text eol=crlf
