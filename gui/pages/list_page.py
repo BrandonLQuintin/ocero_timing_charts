@@ -173,10 +173,15 @@ class ListPage(QWidget):
         head = QHBoxLayout()
         head.setSpacing(16)
         self.title = label(S.LIST_TITLE, "pageTitle")
+        # The folder is not obvious for someone running the exe (it is under
+        # %LOCALAPPDATA% then), so it is one click away here.
+        self.btn_folder = button(S.OPEN_FOLDER, "link")
+        self.btn_folder.clicked.connect(self.open_folder)
         self.btn_new = button(S.NEW_CHART, "primary")
         self.btn_new.clicked.connect(lambda: self.nav.emit("new", None))
         head.addWidget(self.title)
         head.addStretch(1)
+        head.addWidget(self.btn_folder)
         head.addWidget(self.btn_new)
         root.addLayout(head)
         self.subtitle = label(S.LIST_SUBTITLE, "subtitle")
@@ -293,6 +298,12 @@ class ListPage(QWidget):
             sysutil.reveal(entry.path)
         elif what == "delete":
             self.delete(entry)
+
+    def open_folder(self):
+        try:
+            sysutil.open_path(self.store.dir)
+        except OSError:   # e.g. Windows has no file manager associated with folders
+            self.feedback.error(S.FOLDER_OPEN_FAILED.format(path=self.store.dir))
 
     def _draft_action(self, what, _stem=""):
         if what == "resume":

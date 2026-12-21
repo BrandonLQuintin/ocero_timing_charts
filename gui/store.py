@@ -1,9 +1,10 @@
 """gui/store.py: which charts exist and what state each one is in.
 
-The store is the only place that talks to chartworker.py. Worker calls run on
-background threads and their results come back to the GUI thread through
-signals, so the window stays responsive and never runs chart code or matplotlib
-itself. (That is also why this module must not import chartlib.)
+The store is the only place that talks to the worker (chartworker.py, or in
+the released exe the program itself). Worker calls run on background threads
+and their results come back to the GUI thread through signals, so the window
+stays responsive and never runs chart code or matplotlib itself. (That is also
+why this module must not import chartlib.)
 """
 
 from __future__ import annotations
@@ -20,11 +21,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
-from . import draft
+from . import draft, paths
 from .paste_import import PREFIX, SUFFIX
 
-APP_ROOT = Path(__file__).resolve().parent.parent
-WORKER = APP_ROOT / "chartworker.py"
+WORKER = paths.resource_dir() / "chartworker.py"   # from a source checkout
 CACHE_DIR = ".cache"
 WORKER_TIMEOUT = 20.0   # seconds per chart: one that loops forever only stalls itself
 MAX_PARALLEL = 3        # charts checked at the same time
@@ -74,8 +74,24 @@ class ChartEntry:
         return self.path.with_suffix(".csv")
 
 
+def _worker_command():
+    """How the worker is started: the script in a checkout, the program itself
+    when it is the exe.
+
+    The exe has no chartworker.py to run: sys.executable is the exe, not a
+    Python that takes a script. So the exe is started again with
+    paths.WORKER_FLAG, and gui/launch.py hands the rest of the command line to
+    chartworker. The time limit and the killed process then cover the whole
+    worker: in a one-folder build (packaging/TimingCharts.spec) the exe *is*
+    the worker process.
+    """
+    if paths.is_frozen():
+        return [sys.executable, paths.WORKER_FLAG]
+    return [sys.executable, str(WORKER)]
+
+
 def run_worker(args, timeout=WORKER_TIMEOUT):
-    """Run chartworker.py with args and return its result dict. Never raises.
+    """Run the worker with args and return its result dict. Never raises.
 
     The time limit is a hard bound: the worker gets no stdin (a chart that
     calls input() fails at once instead of waiting), its output goes to a file
@@ -85,13 +101,13 @@ def run_worker(args, timeout=WORKER_TIMEOUT):
     fd, name = tempfile.mkstemp(prefix="timingchart-", suffix=".json")
     os.close(fd)
     result_file = Path(name)
-    cmd = [sys.executable, str(WORKER), *map(str, args), "--result", str(result_file)]
+    cmd = [*_worker_command(), *map(str, args), "--result", str(result_file)]
     env = {**os.environ, "MPLBACKEND": "Agg", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as diagnostics:
         try:
             proc = subprocess.Popen(
-                cmd, cwd=str(APP_ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                stderr=diagnostics, env=env, creationflags=_NO_WINDOW,
+                cmd, cwd=str(paths.program_dir()), stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=diagnostics, env=env, creationflags=_NO_WINDOW,
             )
         except OSError as exc:
             result_file.unlink(missing_ok=True)
@@ -160,6 +176,13 @@ class ChartStore(QObject):
 
     def sorted_entries(self):
         return sorted(self.entries.values(), key=lambda e: (-e.mtime, e.stem))
+
+    def stop_watching(self):
+        """Forget the folder, so no check can be started from here on. For a
+        store that is about to go away, or whose folder is about to be removed."""
+        for path in self._watcher.directories():
+            self._watcher.removePath(path)
+        self._rescan.stop()
 
     def scan(self):
         """List the folder and (re)check the charts whose files changed."""

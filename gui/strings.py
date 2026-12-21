@@ -1,9 +1,17 @@
 """gui/strings.py: every Japanese string the GUI shows, in one place.
 
-Wording can be tuned here without touching layout or logic.
+Wording can be tuned here without touching layout or logic. Where advice
+differs between a source checkout and the released exe, both texts are here
+and the matching one is chosen once, at import.
 """
 
+from . import __version__
+from .paths import is_frozen
+
+FROZEN = is_frozen()
+
 APP_NAME = "タイミングチャート"
+WINDOW_TITLE = f"{APP_NAME} {__version__}"
 
 # -- list page -----------------------------------------------------------------
 LIST_TITLE = "チャート一覧"
@@ -82,7 +90,7 @@ MESSAGE_STEPS = (
 )
 COPY = "コピー"
 COPIED = "コピーしました ✓"
-RULES_MISSING = (
+RULES_MISSING_SOURCE = (
     "chatbot.ja.md が見つからないため、メッセージを作れませんでした。"
     "アプリのフォルダを確認してください。"
 )
@@ -150,6 +158,7 @@ IMAGE_SAVED = "保存しました：{path}"
 IMAGE_FAILED = "画像を保存できませんでした。{error}"
 PREVIEW_UNAVAILABLE_TEXT = "このチャートにはエラーがあります。「直す」からやり直せます。"
 OPEN_FAILED = "{path} を開けませんでした。「フォルダを開く」から、手動で開いてください。"
+FOLDER_OPEN_FAILED = "{path} を開けませんでした。エクスプローラーでこの場所を開いてください。"
 
 # -- draft (unfinished wizard kept between launches) ---------------------------
 DRAFT_TITLE = "編集中のチャートがあります"
@@ -164,13 +173,35 @@ STARTING = "起動しています…\n初回の起動は時間がかかること
 WHO_TO_ASK = "セットアップをした人に、この画面を見せてください。"
 # with the venv's own Python: a plain "pip install" would go to the wrong place
 FIX_COMMAND = ".venv\\Scripts\\python.exe -m pip install -r requirements.txt"
+# The released exe has nothing to install: its libraries are part of it. When
+# they are missing, the zip was not unpacked completely or a security program
+# took a file. Into a NEW folder on purpose: never tell someone to delete the
+# folder the program is in, it may be holding their charts.
+REEXTRACT_TEXT = (
+    "配布された zip ファイルを、新しいフォルダにもう一度すべて展開してください。"
+    "セキュリティソフトがファイルを隔離していないかも確認してください。"
+)
+# The wizard's message is built from chatbot.ja.md, which ships inside the exe
+# (RULES_MISSING_SOURCE is the wording for a source checkout, above).
+RULES_MISSING_EXE = (
+    "チャットボットに貼り付けるルール（chatbot.ja.md）が見つからないため、メッセージを作れませんでした。\n"
+    f"{WHO_TO_ASK}\n\n"
+    f"直す場合は、{REEXTRACT_TEXT}"
+)
+RULES_MISSING = RULES_MISSING_EXE if FROZEN else RULES_MISSING_SOURCE
 WORKER_TITLE = "チャートをチェックする準備ができていません"
-WORKER_TEXT = (
+WORKER_TEXT_SOURCE = (
     "チャートのチェックに必要なライブラリが見つからないか、壊れています。\n"
     f"{WHO_TO_ASK}\n\n"
     "直す場合は、アプリのフォルダで次のコマンドを実行します：\n\n"
     f"{FIX_COMMAND}"
 )
+WORKER_TEXT_EXE = (
+    "チャートをチェックするためのファイルが見つからないか、壊れています。\n"
+    f"{WHO_TO_ASK}\n\n"
+    f"直す場合は、{REEXTRACT_TEXT}"
+)
+WORKER_TEXT = WORKER_TEXT_EXE if FROZEN else WORKER_TEXT_SOURCE
 DETAIL_LABEL = "詳細："
 
 # -- startup problems ----------------------------------------------------------
@@ -179,10 +210,19 @@ STARTUP_ERROR_TEXT = (
     "予期しないエラーが発生しました。\n"
     "内容は下のフォルダの gui_error.log に書き出されました。\n{folder}"
 )
-SETUP_ERROR_TITLE = "セットアップが完了していません"
-SETUP_ERROR_TEXT = (
+SETUP_ERROR_TITLE_SOURCE = "セットアップが完了していません"
+SETUP_ERROR_TEXT_SOURCE = (
     "必要なライブラリが見つかりません。\n"
     f"{WHO_TO_ASK}\n\n"
     "直す場合は、アプリのフォルダで次のコマンドを実行します：\n\n"
     f"{FIX_COMMAND}"
 )
+# In the exe there is no setup the trainee could finish: the files simply are not all there.
+SETUP_ERROR_TITLE_EXE = STARTUP_ERROR_TITLE
+SETUP_ERROR_TEXT_EXE = (
+    "アプリのファイルが見つからないか、壊れています。\n"
+    f"{WHO_TO_ASK}\n\n"
+    f"直す場合は、{REEXTRACT_TEXT}"
+)
+SETUP_ERROR_TITLE = STARTUP_ERROR_TITLE if FROZEN else SETUP_ERROR_TITLE_SOURCE
+SETUP_ERROR_TEXT = SETUP_ERROR_TEXT_EXE if FROZEN else SETUP_ERROR_TEXT_SOURCE

@@ -2,13 +2,15 @@
 
 import json
 import os
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QThread
 
 from chart_samples import BROKEN_INVALID, FOREVER, JP, SINE, write_chart
-from conftest import settled, wait_until
+from conftest import ROOT, settled, wait_until
 
 NEW = "timingchart_new"
 SLOW = "import time\ntime.sleep(3)\n" + SINE   # keeps its check in flight for a few seconds
@@ -162,6 +164,34 @@ def test_run_worker_reports_a_worker_that_cannot_start(qapp, monkeypatch, tmp_pa
     result = store_module.run_worker(["check", "x.py"], timeout=10)
     assert result["ok"] is False and result["kind"] == "worker"
     assert "1" in result["error"]
+
+
+def test_the_worker_is_the_script_from_source_and_the_program_itself_in_the_exe(monkeypatch, tmp_path):
+    """The exe has no Python to run a script with (sys.executable IS the exe), so
+    it starts itself again with --chartworker, which gui/launch.py routes."""
+    import gui.store as store_module
+    started = []
+
+    class Finished:
+        def wait(self, timeout=None):
+            return 0
+
+    def popen(cmd, **kwargs):
+        started.append((cmd, kwargs["cwd"]))
+        Path(cmd[cmd.index("--result") + 1]).write_text('{"ok": true}', encoding="utf-8")
+        return Finished()
+
+    monkeypatch.setattr(store_module.subprocess, "Popen", popen)
+    assert store_module.run_worker(["selftest"]) == {"ok": True}
+    assert started[-1][0][:3] == [sys.executable, str(ROOT / "chartworker.py"), "selftest"]
+    assert started[-1][1] == str(ROOT)
+
+    monkeypatch.setattr(store_module.paths, "is_frozen", lambda: True)
+    monkeypatch.setattr(store_module.paths, "program_dir", lambda: tmp_path)
+    assert store_module.run_worker(["check", "x.py", "--png", "p.png"]) == {"ok": True}
+    assert started[-1][0][:6] == [sys.executable, "--chartworker", "check", "x.py", "--png", "p.png"]
+    assert started[-1][0][6] == "--result" and len(started[-1][0]) == 8
+    assert started[-1][1] == str(tmp_path)
 
 
 def test_a_chart_that_reads_stdin_fails_at_once_instead_of_waiting(qapp, store, charts_dir):

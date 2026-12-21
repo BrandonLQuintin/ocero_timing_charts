@@ -76,6 +76,32 @@ def test_an_empty_folder_shows_the_empty_state(window):
     assert S.EMPTY_TITLE in texts(window.list_page)
 
 
+def test_the_window_title_names_the_version(window):
+    from gui import __version__
+    assert window.windowTitle() == f"{S.APP_NAME} {__version__}"
+
+
+def test_the_list_opens_the_charts_folder(window, charts_dir, no_file_opening):
+    """Charts live under %LOCALAPPDATA% for someone running the exe: the folder
+    must be one click away, also while it is still empty."""
+    click(window.list_page.btn_folder)
+    assert no_file_opening == [charts_dir]
+    assert window.list_page.btn_folder.text() == S.OPEN_FOLDER
+
+
+def test_a_charts_folder_that_cannot_be_opened_is_reported(window, monkeypatch):
+    import gui.sysutil as sysutil
+
+    def denied(path):
+        raise OSError("no file manager")
+
+    monkeypatch.setattr(sysutil, "open_path", denied)
+    window.list_page.open_folder()
+    feedback = window.list_page.feedback
+    assert feedback.text.text() == S.FOLDER_OPEN_FAILED.format(path=window.store.dir)
+    assert feedback.text.objectName() == "statusError" and feedback.btn_open.isHidden()
+
+
 def test_charts_appear_as_cards_newest_first(qapp, window, charts_dir):
     write_chart(charts_dir, "sine", SINE)
     write_chart(charts_dir, "jp", JP)

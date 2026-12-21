@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-APP_ROOT = Path(__file__).resolve().parent.parent
-RULES_FILE = APP_ROOT / "chatbot.ja.md"
+from . import paths
+
+RULES_FILE = paths.resource_dir() / "chatbot.ja.md"   # ships with the program
 RULES_MARKER = "---"
 
 FIX_REQUEST = (

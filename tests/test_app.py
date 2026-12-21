@@ -92,12 +92,9 @@ def test_run_keeps_the_window_alive_while_the_startup_check_runs(qapp, monkeypat
 def test_the_log_is_only_created_when_something_is_written_to_it(tmp_path):
     """Started without a console, stderr goes to a log file. A launch that prints
     nothing must not leave an empty gui_error.log in the app folder."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("gui_entry", ROOT / "gui.py")
-    entry = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(entry)
+    from gui import launch
     path = tmp_path / "gui_error.log"
-    log = entry._LazyLog(path)
+    log = launch._LazyLog(path)
     log.flush()
     assert not path.exists()
     log.write("Traceback (most recent call last)\n")
@@ -106,6 +103,7 @@ def test_the_log_is_only_created_when_something_is_written_to_it(tmp_path):
     text = path.read_text(encoding="utf-8")
     assert "Traceback" in text and "more" in text
     assert text.count("\n===== ") == 1     # one header line per launch
+    assert "(source)" in text              # started from a checkout, not the exe
 
 
 def test_entry_point_reports_a_library_that_is_present_but_broken(tmp_path):

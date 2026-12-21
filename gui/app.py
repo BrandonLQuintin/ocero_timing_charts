@@ -2,22 +2,29 @@
 
 One window, three pages (list, wizard, preview) that switch in place. Pages
 never call each other: they emit ``nav(where, payload)`` and the window routes.
+
+smoke_test() at the bottom runs the whole program once without a person: the
+release build calls it on the finished exe (gui/launch.py, --smoke-test).
 """
 
 from __future__ import annotations
 
+import shutil
 import sys
+import tempfile
 import threading
+import time
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPixmap
 from PySide6.QtWidgets import QApplication, QMainWindow, QSplashScreen, QStackedWidget
 
-from . import dialogs, strings as S
+from . import __version__, dialogs, paths, strings as S
 from .pages.list_page import ListPage
 from .pages.preview_page import PreviewPage
 from .pages.wizard_page import WizardPage
-from .store import APP_ROOT, ChartStore, run_worker
+from .store import ChartStore, run_worker
 from .theme import FONT_FAMILIES, STYLE_SHEET, light_palette
 
 
@@ -56,10 +63,10 @@ class MainWindow(QMainWindow):
     def __init__(self, charts_dir=None, parent=None):
         super().__init__(parent)
         self.setPalette(light_palette())
-        self.setWindowTitle(S.APP_NAME)
+        self.setWindowTitle(S.WINDOW_TITLE)
         self.resize(1040, 760)
         self.setMinimumSize(760, 560)
-        self.store = ChartStore(charts_dir or APP_ROOT / "timing_charts")
+        self.store = ChartStore(charts_dir or paths.data_dir() / paths.CHART_DIR_NAME)
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
         self.list_page = ListPage(self.store)
@@ -160,3 +167,82 @@ def run(charts_dir=None):
     window.show()
     splash.finish(window)
     return app.exec()
+
+
+# -- the smoke test (the release build runs it on the finished exe) ------------
+
+SMOKE_STEM = "timingchart_smoke"
+SMOKE_CHART = '''"""The chart the smoke test checks: a clock and an analog curve."""
+import math
+from chartlib import Chart
+
+def chart():
+    c = Chart("Smoke test")
+    c.clock("clk", period=0.04, until=0.1)
+    c.analog("sin", fn=lambda t: math.sin(2 * math.pi * t / 0.1), t0=0, t1=0.1, dt=0.002)
+    return c.build()
+'''
+
+
+def smoke_test(timeout=240.0):
+    """Run the whole program once without a person, and report.
+
+    The real window, on a temporary folder with one chart in it; the worker
+    (the program started again as a separate process) checks the chart; a CSV
+    is saved. Returns a small report whose ``ok`` is True only if all of that
+    worked. Events are pumped by hand instead of app.exec(), so it ends by
+    itself; the first launch on a PC is allowed its slow start (the worker
+    builds matplotlib's font cache then).
+    """
+    result = {"ok": False, "kind": "smoke", "version": __version__,
+              "frozen": paths.is_frozen(), "python": sys.version.split()[0]}
+    folder = Path(tempfile.mkdtemp(prefix="timingchart-smoke-"))
+    window = None
+    try:
+        app = create_app([])
+        window = MainWindow(folder)
+        # The first check on a PC pays for matplotlib's font cache and (on
+        # Windows) the first-load virus scan: give it the same room as the startup check.
+        window.store.worker_timeout = timeout
+        (folder / f"{SMOKE_STEM}.py").write_text(SMOKE_CHART, encoding="utf-8")
+        window.show()
+
+        def wait_for(condition):
+            end = time.monotonic() + timeout
+            while not condition():
+                if time.monotonic() > end:
+                    return False
+                app.processEvents()
+                time.sleep(0.01)
+            return True
+
+        window.store.scan()
+        entry = window.store.entries.get(SMOKE_STEM)
+        if entry is None:
+            result["error"] = "the chart was not found in the folder"
+        elif not wait_for(lambda: entry.checked):
+            result["error"] = "the worker did not answer in time"
+        elif not entry.ok:
+            result.update(kind=entry.kind, error=entry.error)
+        elif entry.png is None or not entry.png.exists():
+            result["error"] = "no preview picture was written"
+        else:
+            saved = []
+            window.store.save_csv(entry.stem, saved.append)
+            if not wait_for(lambda: bool(saved)):
+                result["error"] = "the CSV was not saved in time"
+            elif not saved[0].get("ok"):
+                result.update(kind=saved[0].get("kind"), error=saved[0].get("error"))
+            elif not entry.csv_path.exists():
+                result["error"] = f"the worker said the CSV was saved, but {entry.csv_path.name} is not there"
+            else:
+                result.update(ok=True, title=entry.title, signals=entry.signals, span=entry.span,
+                              png=entry.png.name, csv=entry.csv_path.name)
+    except Exception as exc:   # never let a background error vanish
+        result["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        if window is not None:
+            window.store.stop_watching()   # its folder goes away right now
+            window.close()
+        shutil.rmtree(folder, ignore_errors=True)
+    return result

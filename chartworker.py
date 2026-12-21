@@ -2,9 +2,11 @@
 
 The GUI (gui/) never runs chart files or matplotlib in its own process: chart
 files are LLM-generated code and may be broken, loop forever, or crash the
-renderer. Instead the GUI starts this script as a subprocess with a time limit
-and reads a small JSON result file. Nothing is printed on success; diagnostics
-go to stderr.
+renderer. Instead the GUI starts this program as a separate process with a time
+limit and reads a small JSON result file. From a source checkout that is this
+script (``chartworker.py ...``); the released exe has no script to run, so it
+starts itself again with ``--chartworker ...`` and gui/launch.py routes that
+here, into main(). Nothing is printed on success; diagnostics go to stderr.
 
 Usage (every command writes its result to the --result file):
 
