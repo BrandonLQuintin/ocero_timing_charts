@@ -15,6 +15,7 @@ AIが生成したタイミングチャート（デジタル波形＋アナログ
 - **「Windows によって PC が保護されました」と出た場合** — このプログラムは電子署名をしていないためです。「詳細情報」を押してから「実行」を押してください。（管理者の方は、許可するアプリとして登録してもらうこともできます。）
 - **ファイルの保存場所** — チャートとCSVは `%LOCALAPPDATA%\TimingCharts\timing_charts` に、`gui_error.log` はその一つ上の `%LOCALAPPDATA%\TimingCharts` に保存されます。一覧画面の「フォルダを開く」からチャートのフォルダを開けます。プログラムと同じ場所にすべて置きたい場合は、初回起動の前に `TimingCharts.exe` と同じ場所に空の `timing_charts` フォルダを作ってください。そこが使われます。
 - **動作確認** — コマンド プロンプトで `start /wait TimingCharts.exe --smoke-test --result check.json` を実行すると、起動・チャートのチェック・CSV保存を試して終了します。`check.json` の `"ok"` が `true` なら、そのPCでは正常に動きます。（`start /wait` を付けないと、コマンド プロンプトはウィンドウのあるプログラムの終了を待ちません。）
+- **exe が起動させてもらえない（会社のPCでブロックされる）** — 管理されたPCでは、身元の不明な実行ファイルを禁止していることがあります。管理者に許可を頼むか、下の[「ソースから実行する」](#ソースから実行するlinuxmacos-開発向け)方法（Python、仮想環境、`start_gui.bat`）を使ってください。同じプログラムが、exe なしで動きます。
 
 ## 構成
 
@@ -26,6 +27,7 @@ AIが生成したタイミングチャート（デジタル波形＋アナログ
 | `chartworker.py` | GUIがチャートのチェック・描画・CSV保存に使う別プロセス |
 | `chatbot.md`     | Copilotに貼り付けるプロンプト（冒頭の説明を参照） |
 | `timing_charts/` | チャートごとに `timingchart_<名前>.py` を1つ（.gitignoreで除外） |
+| `start_gui.bat`  | ソースから実行するときのWindows向けの起動（exe を実行できないPC向けの代替手段） |
 | `charts.py`      | CUI（ソースから実行）：チャートの一覧表示・プレビュー・CSV保存 |
 | `chartlib.py`    | チャートビルダー＋描画＋CSVエンジン |
 
@@ -65,7 +67,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-`python gui.py` でウィンドウが開き、`python charts.py` がCUIです。テストは `pip install -r requirements-dev.txt && python -m pytest` です。
+`python gui.py` でウィンドウが開き、`python charts.py` がCUIです。Windows では `start_gui.bat` をダブルクリックすると、コンソール画面なしでウィンドウが開きます（デスクトップにショートカットを作っておくと便利です）。テストは `pip install -r requirements-dev.txt && python -m pytest` です。
 
 Windowsでのメモ：
 
@@ -106,6 +108,7 @@ time,clk,sin
 - **「チャートをチェックする準備ができていません」と出る／起動直後にエラーが出る** — プログラムのファイルが足りないか、取り除かれています。ダイアログの「詳細」に見つからなかったものが出ます。zip を新しいフォルダにもう一度すべて展開し、セキュリティソフトがファイルを隔離していないか確認してください。（起動時の予期しないエラーは `%LOCALAPPDATA%\TimingCharts\gui_error.log` にも書き出されます。）
 - **作ったチャートやCSVはどこにある？** — `%LOCALAPPDATA%\TimingCharts\timing_charts` です。一覧画面の「フォルダを開く」から開けます。
 - **このPCでちゃんと動くか確かめたい** — `start /wait TimingCharts.exe --smoke-test --result check.json` を実行し、`check.json` を見てください。
+- **「このアプリはブロックされました」と出る／会社のPCでは何も起こらない** — 管理されたPCのポリシーで、身元の不明な実行ファイルが禁止されています。管理者に許可を頼むか、ソースから実行する方法（仮想環境をセットアップしてから `start_gui.bat`）を使ってください。
 
 **ソースから実行している場合**
 

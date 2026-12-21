@@ -34,6 +34,10 @@ The interface is Japanese; [README.ja.md](README.ja.md) has the walkthrough.
   app, checks a chart through its worker, saves a CSV and quits;
   `"ok": true` in `check.json` means everything works on that machine. (Without
   `start /wait`, Command Prompt does not wait for a windowed program.)
+- **The exe is blocked on a work PC** — company policy on managed PCs often
+  forbids unknown executables. Ask IT to allow-list it, or use the
+  [from-source route](#running-from-source) instead: Python, a venv, and
+  `start_gui.bat`. Same program, no exe.
 
 ## Layout
 
@@ -45,6 +49,7 @@ The interface is Japanese; [README.ja.md](README.ja.md) has the walkthrough.
 | `chartworker.py`    | Separate process the GUI uses to check, render, export       |
 | `chatbot.md`        | The prompt to paste into Copilot (see its header)            |
 | `timing_charts/`    | One `timingchart_<name>.py` per chart (gitignored)           |
+| `start_gui.bat`     | From source on Windows: start the GUI without a console (the fallback for PCs that block the exe) |
 | `charts.py`         | TUI (from source): lists charts, opens preview, saves CSVs   |
 | `chartlib.py`       | Chart builder + rendering + CSV engine                       |
 
@@ -77,8 +82,9 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-`python gui.py` opens the window; `python charts.py` is the TUI. The tests:
-`pip install -r requirements-dev.txt && python -m pytest`.
+`python gui.py` opens the window; `python charts.py` is the TUI. On Windows,
+`start_gui.bat` opens the window without a console behind it (double-click it).
+The tests: `pip install -r requirements-dev.txt && python -m pytest`.
 
 Notes for Windows:
 
@@ -136,6 +142,9 @@ time,clk,sin
 - **Is this PC set up correctly at all?** — run
   `start /wait TimingCharts.exe --smoke-test --result check.json` and look at
   the file.
+- **"This app has been blocked", or nothing happens on a work PC** — a policy
+  on managed PCs forbids unknown executables. Ask IT to allow-list it, or use
+  the from-source route: `start_gui.bat` after the venv setup.
 
 **From source**
 
