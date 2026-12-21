@@ -1,0 +1,5 @@
+# Everything the tests need (tests/): the program itself, plus pytest and
+# numpy (tests/test_theme.py reads the pixels of the window with it).
+-r requirements.txt
+pytest>=8
+numpy>=1.26

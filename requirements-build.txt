@@ -1,0 +1,8 @@
+# Only for building the Windows exe (packaging/TimingCharts.spec and
+# .github/workflows/release.yml). Never needed to run the program.
+-r requirements.txt
+
+# Brings pyinstaller-hooks-contrib, which knows how to bundle PySide6 and
+# matplotlib. 6.22.3 is the release that supports Python 3.15 (what the exe is
+# built with); an older one may not know that interpreter.
+pyinstaller>=6.22

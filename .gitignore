@@ -12,5 +12,11 @@ timing_charts/
 .pytest_cache/
 .ruff_cache/
 
-# Written by gui.py when something goes wrong at startup (see README.ja.md)
+# Windows release build (packaging/TimingCharts.spec). The exe itself is never
+# committed: .github/workflows/release.yml builds it and attaches the zip to
+# the release.
+build/
+dist/
+
+# Written by gui/launch.py when something goes wrong at startup (see README.ja.md)
 gui_error.log

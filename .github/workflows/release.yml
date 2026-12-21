@@ -1,0 +1,126 @@
+name: Release
+
+# Pushing a tag (v1.0.0) builds the Windows exe on a GitHub-hosted Windows
+# runner, tests it, and attaches the zip to a DRAFT release: try it on a real
+# PC, then publish the draft under Releases. "Run workflow" on a branch builds
+# the same zip but only as an artifact of the run, for trying a change out.
+#
+# Windows executables can only be built on Windows, so this is where the build
+# happens. Free while the repository is public: standard runners are free there.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write      # creating the release and uploading its asset
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  APP: TimingCharts
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"      # becomes the Python inside the exe
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Install
+        run: python -m pip install -r requirements-build.txt
+
+      - name: Version
+        run: |
+          $v = python -c "import gui; print(gui.__version__)"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") {
+            Write-Error "Tag $env:GITHUB_REF_NAME does not match gui.__version__ ($v). Bump gui/__init__.py, or move the tag."
+            exit 1
+          }
+          "VERSION=$v" >> $env:GITHUB_ENV
+
+      - name: Build
+        run: pyinstaller packaging/TimingCharts.spec --noconfirm --distpath dist --workpath build
+
+      # The exe is a windowed program: it prints nothing. Its answers are the
+      # report file and the exit code. The report is the verdict.
+      - name: Smoke test (the exe checks a chart through its worker and saves a CSV)
+        run: |
+          $result = Join-Path $PWD "smoke.json"
+          $exe = Join-Path $PWD "dist/$env:APP/$env:APP.exe"
+          $log = Join-Path $env:LOCALAPPDATA "$env:APP/gui_error.log"
+          $p = Start-Process -PassThru -FilePath $exe -ArgumentList "--smoke-test", "--result", "`"$result`""
+          $null = $p.Handle
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Error "The smoke test did not finish within 10 minutes."; exit 1 }
+          $report = if (Test-Path $result) { Get-Content $result -Raw | ConvertFrom-Json } else { $null }
+          if ($null -eq $report -or -not $report.ok -or -not $report.frozen -or ($null -ne $p.ExitCode -and $p.ExitCode -ne 0)) {
+            if (Test-Path $log) { Write-Host "--- $log"; Get-Content $log }
+            Write-Error "Smoke test failed: $($report.error) (exit code $($p.ExitCode))."
+            exit 1
+          }
+          $report | ConvertTo-Json -Compress | Write-Host
+
+      # What a double-click does: splash, the startup check (the exe starting
+      # itself as its worker), the window, and the per-user charts folder.
+      - name: Normal start (the window comes up and the charts folder is created)
+        run: |
+          $exe = Join-Path $PWD "dist/$env:APP/$env:APP.exe"
+          $folder = Join-Path $env:LOCALAPPDATA "$env:APP/timing_charts"
+          $log = Join-Path $env:LOCALAPPDATA "$env:APP/gui_error.log"
+          $p = Start-Process -PassThru -FilePath $exe
+          $null = $p.Handle
+          $deadline = (Get-Date).AddSeconds(180)
+          while (-not (Test-Path (Join-Path $folder ".cache")) -and (Get-Date) -lt $deadline -and -not $p.HasExited) {
+            Start-Sleep -Milliseconds 500
+          }
+          $up = Test-Path (Join-Path $folder ".cache")
+          if (-not $p.HasExited) { $p.Kill() }     # a window stays open until closed: close it ourselves
+          if (-not $up) {
+            if (Test-Path $log) { Write-Host "--- $log"; Get-Content $log }
+            Write-Error "The window did not come up within 3 minutes (exit code $($p.ExitCode))."
+            exit 1
+          }
+          Write-Host "The window came up; charts folder created at $folder"
+
+      - name: Notices and readme
+        run: |
+          python packaging/notices.py "dist/$env:APP/THIRD_PARTY_NOTICES.txt"
+          Copy-Item packaging/README.txt "dist/$env:APP/"
+
+      - name: Zip
+        run: |
+          $zip = "$env:APP-$env:VERSION-win-x64.zip"
+          Compress-Archive -Path "dist/$env:APP/*" -DestinationPath $zip
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip" | Out-File -Encoding ascii "$zip.sha256"
+          "ZIP=$zip" >> $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-release
+          path: |
+            ${{ env.ZIP }}
+            ${{ env.ZIP }}.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      # A re-run for the same tag must not fail on "release already exists".
+      - name: Attach to a draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME "$env:ZIP" "$env:ZIP.sha256" --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME --draft --generate-notes --title "$env:APP $env:VERSION" "$env:ZIP" "$env:ZIP.sha256"
+          }
