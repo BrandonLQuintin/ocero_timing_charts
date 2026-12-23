@@ -172,14 +172,16 @@ def run(charts_dir=None):
 # -- the smoke test (the release build runs it on the finished exe) ------------
 
 SMOKE_STEM = "timingchart_smoke"
-SMOKE_CHART = '''"""The chart the smoke test checks: a clock and an analog curve."""
+# In the form chatbot.md asks for (one time step for the whole chart), so the
+# smoke test exercises the builder as the trainees' charts use it.
+SMOKE_CHART = '''"""The chart the smoke test checks: a clock and an analog curve on one time step."""
 import math
 from chartlib import Chart
 
 def chart():
-    c = Chart("Smoke test")
-    c.clock("clk", period=0.04, until=0.1)
-    c.analog("sin", fn=lambda t: math.sin(2 * math.pi * t / 0.1), t0=0, t1=0.1, dt=0.002)
+    c = Chart("Smoke test", step=0.002, until=0.1)
+    c.clock("clk", period=0.04)
+    c.analog("sin", fn=lambda t: math.sin(2 * math.pi * t / 0.1))
     return c.build()
 '''
 

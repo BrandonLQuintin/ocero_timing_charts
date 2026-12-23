@@ -19,7 +19,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from chart_samples import (  # noqa: E402  (re-exported for the tests)
-    BROKEN_INVALID, BROKEN_SYNTAX, FENCED, FOREVER, JP, NOT_A_CHART, SINE, WITH_PROSE, write_chart,
+    BROKEN_INVALID, BROKEN_SYNTAX, FENCED, FOREVER, JP, LETTERS, NOT_A_CHART, OFF_GRID, SINE,
+    STEPPED, TOO_FINE, WITH_PROSE, write_chart,
 )
 
 

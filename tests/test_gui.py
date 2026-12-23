@@ -14,7 +14,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
 
-from chart_samples import BROKEN_SYNTAX, FENCED, JP, SINE, WITH_PROSE, write_chart
+from chart_samples import BROKEN_SYNTAX, FENCED, JP, LETTERS, OFF_GRID, SINE, STEPPED, WITH_PROSE, write_chart
 from conftest import settled, spin, wait_until
 from gui import strings as S
 
@@ -325,6 +325,45 @@ def test_a_blank_or_japanese_name_becomes_a_timestamp(qapp, window, charts_dir):
         assert wizard.result.ok is True
         assert wizard.result.stem.startswith("timingchart_20")   # timingchart_YYYYMMDD_HHMMSS
         wizard._stem = ""
+
+
+# -- charts made with the current prompt: one time step for the whole chart ----
+
+
+def test_a_chart_from_the_current_prompt_passes_and_previews(qapp, window, charts_dir):
+    start_new(window, description="250 us ステップのクロックとDAC")
+    wizard = go_paste(window, "```python\n" + STEPPED + "```\n")
+    wizard = check_pasted(qapp, window)
+    assert wizard.result.ok is True and wizard.result.title == "Step demo"
+    assert wizard.result.span == "0〜0.002"
+    assert (charts_dir / "timingchart_my_chart.py").read_text(encoding="utf-8") == STEPPED   # saved as pasted
+    click(wizard.btn_show_preview)
+    assert page(window) is window.preview_page
+    assert window.preview_page.title.text() == "Step demo"
+    assert not window.preview_page.view._item.pixmap().toImage().isNull()
+
+
+def test_an_off_grid_time_is_explained_and_goes_into_the_fix_request(qapp, window, charts_dir):
+    """The error the library words for the chatbot reaches the chatbot."""
+    start_new(window)
+    wizard = go_paste(window, "```python\n" + OFF_GRID + "```\n")
+    wizard = check_pasted(qapp, window)
+    assert wizard.result.ok is False and wizard.result.kind == "invalid"
+    assert wizard.result_banner.objectName() == "bannerError"
+    assert wizard.result_hint.text() == S.HINT_INVALID
+    assert "signal 'cs': time is 0.0016 s" in wizard.result_error.toPlainText()
+    click(wizard.btn_copy_fix)
+    message = clipboard().text()
+    assert "signal 'cs': time is 0.0016 s" in message and "whole multiple of the chart's step" in message
+    assert "def chart():" in message
+
+
+def test_a_letter_state_is_explained_and_goes_into_the_fix_request(qapp, window, charts_dir):
+    start_new(window)
+    wizard = go_paste(window, "```python\n" + LETTERS + "```\n")
+    wizard = check_pasted(qapp, window)
+    assert wizard.result.kind == "invalid"
+    assert "state 'x' is not a number: digital signals are 0 or 1" in wizard.result_error.toPlainText()
 
 
 # -- wizard: when the code is wrong --------------------------------------------

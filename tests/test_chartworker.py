@@ -6,7 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from chart_samples import BROKEN_INVALID, BROKEN_SYNTAX, NOT_A_CHART, SINE, write_chart
+from chart_samples import (
+    BROKEN_INVALID, BROKEN_SYNTAX, LETTERS, NOT_A_CHART, OFF_GRID, SINE, STEPPED, TOO_FINE, write_chart,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -139,3 +141,49 @@ def test_a_locked_csv_is_reported_as_a_permission_problem(monkeypatch, tmp_path)
     result = chartworker.cmd_csv(SimpleNamespace(chart=str(chart), out=str(out)))
     assert result == {"ok": False, "kind": "csv", "permission": True,
                       "error": f"PermissionError: {out}"}
+
+
+# -- charts in the form the prompt asks for: one time step ----------------------
+
+
+def test_check_a_chart_with_a_time_step(charts_dir, tmp_path):
+    chart = write_chart(charts_dir, "stepped", STEPPED)
+    result, png = tmp_path / "r.json", tmp_path / "stepped.png"
+    code, data = worker(["check", chart, "--png", png], result)
+    assert code == 0 and data["ok"] is True
+    assert data["title"] == "Step demo" and data["signals"] == 4 and data["span"] == "0〜0.002"
+    assert png.read_bytes()[:8] == PNG_MAGIC
+
+
+def test_csv_of_a_stepped_chart_has_one_row_per_step(charts_dir, tmp_path):
+    chart = write_chart(charts_dir, "stepped", STEPPED)
+    out = charts_dir / "timingchart_stepped.csv"
+    code, data = worker(["csv", chart, out], tmp_path / "r.json")
+    assert code == 0 and data["ok"] is True
+    lines = out.read_text(encoding="utf-8-sig").splitlines()
+    assert len(lines) == 1 + 9                                   # the header, then 0 .. 0.002 every 0.00025
+    assert lines[0].lstrip("\ufeff") == "time,sclk,cs,mosi,vdac"
+    assert lines[1] == "0,1,1,0,0.0" and lines[-1] == "0.002,0,1,0,15.0"
+
+
+def test_an_off_grid_time_is_reported_with_the_offending_time(charts_dir, tmp_path):
+    chart = write_chart(charts_dir, "offgrid", OFF_GRID)
+    code, data = worker(["check", chart], tmp_path / "r.json")
+    assert code == 0 and data["ok"] is False and data["kind"] == "invalid"
+    assert "signal 'cs': time is 0.0016 s" in data["error"]
+    assert "whole multiple of the chart's step (0.00025 s)" in data["error"]
+
+
+def test_a_chart_with_too_many_rows_is_refused_at_once(charts_dir, tmp_path):
+    """Said before anything is sampled: the time limit would only have said 'too slow'."""
+    chart = write_chart(charts_dir, "toofine", TOO_FINE)
+    code, data = worker(["check", chart], tmp_path / "r.json")
+    assert code == 0 and data["ok"] is False and data["kind"] == "invalid"
+    assert "1,000,001 rows" in data["error"] and "for example" in data["error"]
+
+
+def test_a_letter_is_not_a_state(charts_dir, tmp_path):
+    chart = write_chart(charts_dir, "letters", LETTERS)
+    code, data = worker(["check", chart], tmp_path / "r.json")
+    assert code == 0 and data["ok"] is False and data["kind"] == "invalid"
+    assert "state 'x' is not a number: digital signals are 0 or 1" in data["error"]

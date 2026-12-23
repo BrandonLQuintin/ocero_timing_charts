@@ -37,6 +37,23 @@ def chart():
 NOT_A_CHART = 'print("this is not a chart")\n'
 FOREVER = "while True:\n    pass\n"
 
+# -- charts in the form chatbot.md asks for now: one step for the whole chart --
+
+STEPPED = '''"""A clock, a chip-select and a 4-bit DAC staircase, all on one 250 us grid."""
+from chartlib import Chart
+
+def chart():
+    c = Chart("Step demo", step=0.00025, until=0.002)
+    c.clock("sclk", period=0.0005)
+    c.add("cs", [(0, 1), (0.00025, 0), (0.00175, 1)])
+    c.digital("mosi", fn=lambda t: 0.0005 <= t < 0.001 or 0.00125 <= t < 0.0015)
+    c.dac("vdac", fn=lambda t: 15 if t >= 0.0015 else (10 if t >= 0.001 else (5 if t >= 0.0005 else 0)))
+    return c.build()
+'''
+OFF_GRID = STEPPED.replace('(0.00175, 1)', '(0.0016, 1)')          # 6.4 steps: not a whole number
+TOO_FINE = '"""A chart with a million rows."""\nfrom chartlib import Chart\n\ndef chart():\n    c = Chart("Too fine", step=0.000001, until=1.0)\n    c.clock("clk", period=0.001)\n    return c.build()\n'
+LETTERS = STEPPED.replace('(0.00175, 1)', '(0.00175, "x")')        # a state that is not a number
+
 
 def write_chart(folder, stem, text):
     """Write timingchart_<stem>.py into the charts folder."""
