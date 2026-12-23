@@ -26,6 +26,9 @@ from .paste_import import PREFIX, SUFFIX
 
 WORKER = paths.resource_dir() / "chartworker.py"   # from a source checkout
 CACHE_DIR = ".cache"
+# Bump whenever chartlib draws or checks a chart differently: a result cached by
+# an older version, its preview picture included, must not be shown as current.
+CACHE_VERSION = 2
 WORKER_TIMEOUT = 20.0   # seconds per chart: one that loops forever only stalls itself
 MAX_PARALLEL = 3        # charts checked at the same time
 # Windows: the worker must not flash a console window
@@ -209,7 +212,8 @@ class ChartStore(QObject):
             entry.mtime, entry.size = st.st_mtime, st.st_size
             if not entry.checked:
                 cached = self._read_cache(path.stem)
-                if cached and (cached.get("mtime"), cached.get("size")) == entry.version:
+                if (cached and cached.get("cache") == CACHE_VERSION
+                        and (cached.get("mtime"), cached.get("size")) == entry.version):
                     self._apply(entry, cached)
                     entry.checked = True
             found[path.stem] = entry
@@ -239,7 +243,7 @@ class ChartStore(QObject):
         chart, png = entry.path, self.cache_dir / f"{stem}.png"
         self._spawn(
             lambda: run_worker(["check", str(chart), "--png", str(png)], self.worker_timeout)
-            | {"mtime": version[0], "size": version[1]},
+            | {"mtime": version[0], "size": version[1], "cache": CACHE_VERSION},
             lambda result: self._on_result(stem, result),
         )
 
@@ -327,6 +331,9 @@ class ChartStore(QObject):
         elif entry.version == (result.get("mtime"), result.get("size")):
             self._apply(entry, result)
             entry.checked = True
+            if not entry.ok:
+                # A picture of an earlier, good version is not shown any more: do not keep it either.
+                self._forget_picture(stem)
             if entry.ok or entry.kind == "invalid":
                 self._write_cache(stem, result)   # both are stable; timeouts and crashes are not
             for callback in self._waiters.pop(stem, []):
@@ -362,6 +369,12 @@ class ChartStore(QObject):
 
     def _cache_files(self, stem):
         return [self.cache_dir / f"{stem}.json", self.cache_dir / f"{stem}.png"]
+
+    def _forget_picture(self, stem):
+        try:
+            (self.cache_dir / f"{stem}.png").unlink()
+        except OSError:
+            pass
 
     def _forget_cache(self, stem):
         for path in self._cache_files(stem):

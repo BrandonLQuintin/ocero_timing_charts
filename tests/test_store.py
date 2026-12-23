@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QThread
 
-from chart_samples import BROKEN_INVALID, FOREVER, JP, SINE, write_chart
+from chart_samples import BROKEN_INVALID, FOREVER, JP, OFF_GRID, SINE, write_chart
 from conftest import ROOT, settled, wait_until
 
 NEW = "timingchart_new"
@@ -37,6 +37,17 @@ def test_only_chart_files_are_listed(qapp, store, charts_dir):
     (charts_dir / "timingchart_folder.py").mkdir()
     store.scan()
     assert set(store.entries) == {"timingchart_sine"}
+
+
+def test_an_off_grid_time_reaches_the_list_as_an_explained_error(qapp, store, charts_dir):
+    """What the trainee sees on the red card is what the chatbot has to fix."""
+    write_chart(charts_dir, "offgrid", OFF_GRID)
+    store.scan()
+    wait_until(qapp, lambda: settled(store))
+    entry = store.entries["timingchart_offgrid"]
+    assert entry.ok is False and entry.kind == "invalid"
+    assert "signal 'cs': time is 0.0016 s" in entry.error
+    assert "whole multiple of the chart's step (0.00025 s)" in entry.error
 
 
 def test_a_japanese_title_survives_the_trip_through_the_worker(qapp, store, charts_dir):
@@ -79,6 +90,65 @@ def test_a_changed_file_is_checked_again(qapp, store, charts_dir):
     store.scan()
     wait_until(qapp, lambda: settled(store))
     assert store.entries["timingchart_sine"].ok is False
+
+
+def test_a_preview_cached_by_an_older_version_is_made_again(qapp, store, charts_dir, monkeypatch):
+    """The cache used to know only the chart file. A new version draws the
+    picture differently, so what it cached must not pass for the new picture."""
+    write_chart(charts_dir, "sine", SINE)
+    store.scan()
+    wait_until(qapp, lambda: settled(store))
+
+    import gui.store as store_module
+    from conftest import stop_watching
+    from gui.store import ChartStore
+    current = store_module.CACHE_VERSION
+    cache_file = store.cache_dir.joinpath("timingchart_sine.json")
+    picture = store.cache_dir.joinpath("timingchart_sine.png")
+    cached = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert cached["cache"] == current                             # written by this version
+    assert picture.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    def launch():
+        """A fresh store on the same folder, as at the next start of the program,
+        with a picture that is obviously not the one the program draws."""
+        picture.write_bytes(b"stale")
+        value = ChartStore(charts_dir)
+        value.scan()
+        wait_until(qapp, lambda: settled(value))                  # never leave workers running
+        entry = value.entries["timingchart_sine"]
+        return value, entry, json.loads(cache_file.read_text(encoding="utf-8")), picture.read_bytes()
+
+    monkeypatch.setattr(store_module, "CACHE_VERSION", current + 1)   # as after the next change to chartlib
+    newer, entry, again, drawn = launch()
+    stop_watching(newer)
+    assert entry.ok is True and again["cache"] == current + 1
+    assert drawn[:8] == b"\x89PNG\r\n\x1a\n"                      # and the picture was made again
+
+    monkeypatch.setattr(store_module, "CACHE_VERSION", current)   # back to this version ...
+    for left_behind in (dict(cached, cache=None), {k: v for k, v in cached.items() if k != "cache"}):
+        cache_file.write_text(json.dumps(left_behind), encoding="utf-8")   # ... with a cache from before it existed
+        previous, entry, rewritten, drawn = launch()
+        stop_watching(previous)
+        assert entry.ok is True and rewritten["cache"] == current
+        assert drawn[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_a_chart_that_turns_bad_loses_its_picture(qapp, store, charts_dir):
+    """Its card is red now; the picture of the good version must not linger in the cache."""
+    path = write_chart(charts_dir, "sine", SINE)
+    store.scan()
+    wait_until(qapp, lambda: settled(store))
+    picture = store.cache_dir / "timingchart_sine.png"
+    assert picture.exists()
+
+    path.write_text(BROKEN_INVALID, encoding="utf-8")
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000_000))
+    store.scan()
+    wait_until(qapp, lambda: settled(store))
+    assert store.entries["timingchart_sine"].ok is False
+    assert not picture.exists()
 
 
 def test_check_calls_back_on_the_gui_thread(qapp, store):
