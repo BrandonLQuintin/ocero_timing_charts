@@ -41,17 +41,17 @@ The interface is Japanese; [README.ja.md](README.ja.md) has the walkthrough.
 
 ## Layout
 
-| File/folder         | Purpose                                                      |
-|---------------------|--------------------------------------------------------------|
-| `packaging/`        | The Windows release: `TimingCharts.spec` (PyInstaller), `timingcharts.py` (the exe's entry point), `notices.py`, `README.txt` (shipped in the zip) |
-| `.github/workflows/`| `release.yml` (builds the exe; a `v*` tag makes a draft release), `ci.yml` (tests) |
-| `gui.py`, `gui/`    | GUI: chart list, chatbot wizard, preview                     |
-| `chartworker.py`    | Separate process the GUI uses to check, render, export       |
-| `chatbot.md`        | The prompt to paste into Copilot (see its header)            |
-| `timing_charts/`    | One `timingchart_<name>.py` per chart (gitignored)           |
-| `start_gui.bat`     | From source on Windows: start the GUI without a console (the fallback for PCs that block the exe) |
-| `charts.py`         | TUI (from source): lists charts, opens preview, saves CSVs   |
-| `chartlib.py`       | Chart builder + rendering + CSV engine                       |
+| File/folder                   | Purpose                                                                                                                                            |
+|-------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `packaging/`                  | The Windows release: `TimingCharts.spec` (PyInstaller), `timingcharts.py` (the exe's entry point), `notices.py`, `README.txt` (shipped in the zip) |
+| `.github/workflows/`          | `release.yml` (builds the exe; a `v*` tag makes a draft release), `ci.yml` (tests)                                                                 |
+| `gui.py`, `gui/`              | GUI: chart list, chatbot wizard, preview                                                                                                           |
+| `chartworker.py`              | Separate process the GUI uses to check, render, export                                                                                             |
+| `chatbot.md`, `chatbot.ja.md` | The prompt to paste into a chatbot (see the header); the Japanese one ships inside the exe                                                         |
+| `timing_charts/`              | One `timingchart_<name>.py` per chart (gitignored)                                                                                                 |
+| `start_gui.bat`               | From source on Windows: start the GUI without a console (the fallback for PCs that block the exe)                                                  |
+| `charts.py`                   | TUI (from source): lists charts, opens preview, saves CSVs                                                                                         |
+| `chartlib.py`                 | Chart builder + rendering + CSV engine                                                                                                             |
 
 ## Releasing (maintainers)
 
@@ -60,8 +60,8 @@ runner, not on a developer's machine — Windows executables can only be built
 on Windows. It is free while the repository is public.
 
 1. Set the version in `gui/__init__.py` (`__version__`) and update the docs.
-2. Push a tag that matches it:
-   `git tag -a v1.0.0 -m "First release" && git push origin v1.0.0`.
+2. Push a tag that matches it, e.g. for 1.2.0:
+   `git tag -a v1.2.0 -m "Timing Charts 1.2.0" && git push origin v1.2.0`.
 3. The workflow builds the exe, runs the smoke test on it, and attaches
    `TimingCharts-<version>-win-x64.zip` and its `.sha256` to a **draft** release.
 4. Try the zip on a Windows PC, then publish the draft under *Releases*.
@@ -108,11 +108,12 @@ Notes for Windows:
 ## CSV format
 
 Wide table: a `time` column plus one column per signal — no matter how many
-signals the chart has, each one gets its own column. One row per time point
-(the union of all transition/sample times); values hold forward until the
-signal's next change, so every column plots directly against `time` in Excel.
-Before a signal's first transition its first value is repeated backwards, and
-after its last transition its last value repeats to the end of the range.
+signals the chart has, each one gets its own column. A chart has one time step,
+so there is one row per step: `time` runs 0, step, 2 × step, … up to the end of
+the chart. Values hold forward until the signal's next change, so every column
+plots directly against `time` in Excel. Before a signal's first transition its
+first value is repeated backwards. Every cell is a number: digital signals are
+0 or 1, analog and DAC values are rounded to 6 decimals.
 
 ```csv
 time,clk,sin
@@ -122,6 +123,12 @@ time,clk,sin
 ...
 0.02,0,0.951057
 ```
+
+(Chart files written for versions before 1.1, where each signal named its own
+`t0, t1, dt`, still work; their rows are the union of their own sample times.
+Two exceptions: the old `"x"` and `"z"` states are errors now (use 0 or 1), and
+every chart now has limits that an old file could exceed — 20,000 rows,
+40 signals, 80,000 transitions in the digital signals. An error says which.)
 
 ## Troubleshooting
 
