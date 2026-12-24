@@ -4,4 +4,4 @@ Entry points: gui.py in the repo root (from a source checkout) and, in the
 released exe, packaging/timingcharts.py. Both call gui/launch.py.
 """
 
-__version__ = "1.1.0"   # must match the release tag (v1.1.0): release.yml checks
+__version__ = "1.2.0"   # must match the release tag (v1.2.0): release.yml checks
