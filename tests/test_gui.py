@@ -1206,8 +1206,9 @@ def test_cards_fit_the_window_however_long_a_title_is(qapp, window, charts_dir):
     assert not more.isHidden()
     assert more.mapTo(card, QPoint(0, 0)).x() + more.width() <= card.width()
     assert card.title.text().endswith("…") and card.title.toolTip() == _plain_tool_tip(long_title)
-    assert "…" in card.file_name.text() and card.file_name.text().endswith(".py")   # elided in the middle, its end kept
-    assert card.file_name.toolTip() == _plain_tool_tip(f"timingchart_{stem}.py")
+    # elided in the middle. How much of the end is kept depends on the font:
+    # "timing…dow.py" here, "ti…py" on Windows at this width.
+    assert "…" in card.file_name.text() and card.file_name.toolTip() == _plain_tool_tip(f"timingchart_{stem}.py")
     broken = page._chart_cards["timingchart_broken"]
     assert broken.width() <= viewport
     assert "…" in broken.error.text() and broken.error.toolTip() == _plain_tool_tip(broken_error(broken))
