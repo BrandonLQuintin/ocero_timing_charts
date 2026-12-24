@@ -71,6 +71,13 @@ def test_text_stays_visible_on_a_dark_desktop(qapp, tmp_path):
     try:
         wait_until(qapp, lambda: win.store.entries
                    and all(e.checked for e in win.store.entries.values()))
+        # the list's 並べ替え control: grey when not chosen, blue when chosen. Its text is
+        # light enough that only a finer measure than the default sees it.
+        sort = win.list_page.sort
+        qapp.processEvents()
+        assert dark_pixels(win.grab().toImage(), sort._tabs["time"], win, below=200) > 60, "並べ替え（選択中）"
+        assert dark_pixels(win.grab().toImage(), sort._tabs["name"], win, below=200) > 60, "並べ替え（未選択）"
+        assert dark_pixels(win.grab().toImage(), sort.btn_direction, win, below=200) > 10, "並べ替えの矢印"
         wizard = win.wizard_page
         win.route("new", None)
         wizard.desc_box.setPlainText("クロックは周期 1 ms。DATA は立ち上がりエッジで 1 になります。")

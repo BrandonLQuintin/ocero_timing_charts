@@ -31,13 +31,34 @@ The interface is Japanese; [README.ja.md](README.ja.md) has the walkthrough.
   before the first start: it is used from then on.
 - **Checking a PC** — in Command Prompt, run
   `start /wait TimingCharts.exe --smoke-test --result check.json`. It starts the
-  app, checks a chart through its worker, saves a CSV and quits;
-  `"ok": true` in `check.json` means everything works on that machine. (Without
-  `start /wait`, Command Prompt does not wait for a windowed program.)
+  app, checks a chart through its worker, saves a CSV, reads a chart from an
+  Excel file and quits; `"ok": true` in `check.json` means everything works on
+  that machine. (Without `start /wait`, Command Prompt does not wait for a
+  windowed program.)
 - **The exe is blocked on a work PC** — company policy on managed PCs often
   forbids unknown executables. Ask IT to allow-list it, or use the
   [from-source route](#running-from-source) instead: Python, a venv, and
   `start_gui.bat`. Same program, no exe.
+
+## The list window
+
+- **Sorting** — 「更新日時」 (when the file last changed) or 「名前」 (the title
+  shown on the card; the file name when the chart has none), with the arrow
+  for the direction; clicking the active one reverses it. The list starts
+  with the newest chart; the choice lasts for the session.
+- A title too long for the window is shortened with "…"; the whole of it
+  shows when the mouse rests on it.
+- **「Excelから読み込む」** — reads an Excel file that keeps one chart per
+  sheet, with the chart's code in cell **Q10**. Every sheet whose Q10 holds
+  text (hidden sheets too) becomes a chart file, and a chart of that name is
+  **replaced** by the sheet; the message says which ones were.
+  - The file is `timingchart_<sheet name>.py`, in lower case, with spaces as
+    `_` and full-width characters as half-width (`ファン ON-OFF` →
+    `timingchart_ファン_on-off.py`). Japanese is kept.
+  - Two sheets that would get the same file name: only the first is read.
+  - Chatbot prose and code fences around the code are dropped.
+  - `.xlsx` and `.xlsm` only. A number, a date, an Excel error or a formula
+    without a saved result in Q10 does not count as content.
 
 ## Layout
 

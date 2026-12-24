@@ -123,6 +123,21 @@ QPushButton[variant="danger"]:hover { background: #FEF2F2; border: 1px solid #F8
 QPushButton[variant="link"] { background: transparent; border: none; color: #2563EB;
                               padding: 4px 6px; text-align: left; }
 QPushButton[variant="link"]:hover { color: #1D4ED8; text-decoration: underline; }
+QPushButton[variant="link"]:disabled { color: #9CA3AF; }
+/* the list's 並べ替え: two tabs and the direction arrow */
+QWidget#sortControl QPushButton[variant="tab"] { background: transparent; border: none; color: #6B7280;
+                              border-radius: 6px; padding: 4px 10px; font-size: 9.5pt; }
+/* hover #E5E7EB and pressed #D1D5DB: #F3F4F6 would vanish into the page's own #F4F5F7 */
+QWidget#sortControl QPushButton[variant="tab"]:hover { background: #E5E7EB; color: #111827; }
+QWidget#sortControl QPushButton[variant="tab"]:pressed { background: #D1D5DB; }
+QWidget#sortControl QPushButton[variant="tab"]:checked { background: #DBEAFE; color: #1D4ED8; font-weight: 600; }
+QWidget#sortControl QPushButton[variant="tab"]:checked:hover { background: #BFDBFE; color: #1E40AF; }
+QWidget#sortControl QPushButton[variant="tab"]:focus,
+QWidget#sortControl QPushButton[variant="direction"]:focus { outline: 2px solid #93C5FD; }
+QWidget#sortControl QPushButton[variant="direction"] { background: transparent; border: none; color: #374151;
+                              border-radius: 6px; padding: 4px 6px; min-width: 24px; font-size: 12pt; }
+QWidget#sortControl QPushButton[variant="direction"]:hover { background: #E5E7EB; color: #111827; }
+QWidget#sortControl QPushButton[variant="direction"]:pressed { background: #D1D5DB; }
 QPushButton#back { background: transparent; border: none; color: #374151; padding: 6px 8px;
                    font-size: 11pt; }
 QPushButton#back:hover { color: #2563EB; }

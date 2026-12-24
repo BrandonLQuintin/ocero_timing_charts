@@ -1,19 +1,26 @@
 """gui/pages/list_page.py: the list of saved charts.
 
-One card per chart file in timing_charts/, newest first, plus a card for an
-unfinished wizard. A chart that fails its check becomes a red card with a
-「直す」 button instead of a dead ✗.
+One card per chart file in timing_charts/, plus a card for an unfinished
+wizard (always on top). The charts are in the order the store sorts them:
+newest first, or oldest first, or by name either way. A chart that fails its
+check becomes a red card with a 「直す」 button instead of a dead ✗.
+
+Charts can also come out of an Excel file (「Excelから読み込む」): the code in
+cell Q10 of each sheet, one chart per sheet.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+import html
+
+from PySide6.QtCore import Qt, QStandardPaths, Signal
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QMenu, QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QMenu, QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 from .. import dialogs, draft, strings as S, sysutil
-from ..widgets import CodeDialog, Feedback, Thumb, button, discard, label, restyle
+from ..widgets import CodeDialog, Feedback, SortControl, Thumb, button, discard, label, restyle
 
 _DRAFT_TEXT = {
     draft.KIND_NEW: S.DRAFT_TEXT_NEW,
@@ -31,16 +38,71 @@ def meta_text(entry):
     return entry.date_text
 
 
-def _elide(widget, text, width):
-    return widget.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, width)
-
-
 def _summary(text, limit=90):
     line = " ".join((text or "").split())
     return line if len(line) <= limit else line[:limit] + "…"
 
 
-class ChartCard(QFrame):
+def _plain_tool_tip(text):
+    """A tool tip that shows text as it is. A tool tip that merely looks like
+    HTML is drawn as HTML, and chart titles and errors may contain '<'."""
+    return "<qt>" + html.escape(text).replace("\n", "<br/>") + "</qt>"
+
+
+class _ElidingCard:
+    """Shared by the cards of the list: text lines that take the width left
+    over next to the fixed parts (thumbnail, buttons), elided to it when they
+    do not fit.
+
+    A long title, or a long unfinished description, used to make its card
+    wider than the window, which pushed the buttons on its right out of view.
+    The whole text is the line's tool tip when it is elided.
+    """
+
+    def _init_lines(self, lines):
+        """lines: (key, label, how to elide), set by the card."""
+        self._lines = lines
+        self._full = {}            # what the lines say in full, before anything is elided
+        for _key, widget, _mode in lines:
+            widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def _fixed_parts(self):
+        """The widgets whose width is not negotiable."""
+        return []
+
+    def _fit_texts(self):
+        """Show as much of each line as fits.
+
+        In full until the card has been shown: until the layout has given it
+        its width there is nothing to fit, and an elided "timingchart…" would
+        stand in for a title that is on its way. The fixed parts are measured
+        by their size hint, which is the same before and after the layout runs.
+        """
+        available = None
+        if self.isVisible():
+            row = self.layout()
+            margins = row.contentsMargins()
+            parts = [widget for widget in self._fixed_parts() if not widget.isHidden()]
+            used = (margins.left() + margins.right() + row.spacing() * (1 + len(parts))
+                    + sum(widget.sizeHint().width() for widget in parts))
+            available = max(self.contentsRect().width() - used, 80)
+        for key, widget, mode in self._lines:
+            full = self._full.get(key, "")
+            shown = full if available is None else widget.fontMetrics().elidedText(full, mode, available)
+            if widget.text() != shown:         # setting the same text again would only ask for a new layout
+                widget.setText(shown)
+            widget.setToolTip("" if shown == full else _plain_tool_tip(full))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_texts()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_texts()
+
+
+class ChartCard(_ElidingCard, QFrame):
     activated = Signal(str)     # the card itself was clicked
     action = Signal(str, str)   # (what to do, file stem)
 
@@ -63,6 +125,13 @@ class ChartCard(QFrame):
         self.file_name = label("", "fileName")
         self.meta = label("", "meta")
         self.error = label("", "errorText")
+        # The file name is elided in the middle: its end is what tells two charts apart.
+        self._init_lines((
+            ("title", self.title, Qt.TextElideMode.ElideRight),
+            ("file_name", self.file_name, Qt.TextElideMode.ElideMiddle),
+            ("meta", self.meta, Qt.TextElideMode.ElideRight),
+            ("error", self.error, Qt.TextElideMode.ElideMiddle),
+        ))
         text.addWidget(self.title)
         text.addWidget(self.file_name)
         text.addWidget(self.meta)
@@ -100,6 +169,9 @@ class ChartCard(QFrame):
             row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
         self.refresh(entry)
 
+    def _fixed_parts(self):
+        return [self.thumb, self.btn_preview, self.btn_csv, self.btn_fix, self.more]
+
     def refresh(self, entry):
         broken = entry.checked and not entry.ok
         self._openable = entry.ok is True
@@ -107,14 +179,14 @@ class ChartCard(QFrame):
         restyle(self)
         self.setCursor(Qt.CursorShape.PointingHandCursor if self._openable
                        else Qt.CursorShape.ArrowCursor)
-        self.title.setText(entry.display_title)
+        self._full["title"] = entry.display_title
         # The file name sits under the title. When the title is unknown (the
         # chart failed its check) the title already is the file name, so the
         # line would only repeat it.
-        self.file_name.setText(entry.path.name)
+        self._full["file_name"] = entry.path.name
         self.file_name.setVisible(bool(entry.title))
-        self.meta.setText(meta_text(entry))
-        self.error.setText(_elide(self.error, entry.error, 520) if broken else "")
+        self._full["meta"] = meta_text(entry)
+        self._full["error"] = entry.error if broken else ""
         self.error.setVisible(broken)
         self.thumb.set_picture(
             entry.png if self._openable and entry.png else None,
@@ -125,6 +197,7 @@ class ChartCard(QFrame):
         self.btn_csv.setVisible(not broken)
         self.btn_csv.setEnabled(self._openable)
         self.act_change.setVisible(self._openable)
+        self._fit_texts()
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self._openable:
@@ -132,7 +205,7 @@ class ChartCard(QFrame):
         super().mouseReleaseEvent(event)
 
 
-class DraftCard(QFrame):
+class DraftCard(_ElidingCard, QFrame):
     action = Signal(str, str)
 
     def __init__(self, value, parent=None):
@@ -146,17 +219,29 @@ class DraftCard(QFrame):
         text = QVBoxLayout()
         text.setSpacing(3)
         text.addWidget(label(S.DRAFT_TITLE, "cardTitle"))
-        text.addWidget(label(_DRAFT_TEXT.get(value.kind, S.DRAFT_TEXT_NEW), "meta"))
-        summary = _summary(value.description or value.request, limit=110)
-        if summary:
-            text.addWidget(label(summary, "status"))
+        self.kind = label("", "meta")
+        self.summary = label("", "status")
+        # An unfinished description can be as long as a trainee likes: it must
+        # not push 「続きから始める」 and 「やめる」 out of the window.
+        self._init_lines((
+            ("kind", self.kind, Qt.TextElideMode.ElideRight),
+            ("summary", self.summary, Qt.TextElideMode.ElideRight),
+        ))
+        self._full["kind"] = _DRAFT_TEXT.get(value.kind, S.DRAFT_TEXT_NEW)
+        self._full["summary"] = _summary(value.description or value.request, limit=300)
+        self.summary.setVisible(bool(self._full["summary"]))
+        text.addWidget(self.kind)
+        text.addWidget(self.summary)
         row.addLayout(text, 1)
-        btn_resume = button(S.RESUME, "primary")
-        btn_resume.clicked.connect(lambda: self.action.emit("resume", ""))
-        btn_discard = button(S.DISCARD, "danger")
-        btn_discard.clicked.connect(lambda: self.action.emit("discard", ""))
-        row.addWidget(btn_resume, 0, Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(btn_discard, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.btn_resume = button(S.RESUME, "primary")
+        self.btn_resume.clicked.connect(lambda: self.action.emit("resume", ""))
+        self.btn_discard = button(S.DISCARD, "danger")
+        self.btn_discard.clicked.connect(lambda: self.action.emit("discard", ""))
+        row.addWidget(self.btn_resume, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.btn_discard, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def _fixed_parts(self):
+        return [self.btn_resume, self.btn_discard]
 
 
 class ListPage(QWidget):
@@ -173,20 +258,33 @@ class ListPage(QWidget):
         head = QHBoxLayout()
         head.setSpacing(16)
         self.title = label(S.LIST_TITLE, "pageTitle")
-        # The folder is not obvious for someone running the exe (it is under
-        # %LOCALAPPDATA% then), so it is one click away here.
-        self.btn_folder = button(S.OPEN_FOLDER, "link")
-        self.btn_folder.clicked.connect(self.open_folder)
         self.btn_new = button(S.NEW_CHART, "primary")
         self.btn_new.clicked.connect(lambda: self.nav.emit("new", None))
         head.addWidget(self.title)
         head.addStretch(1)
-        head.addWidget(self.btn_folder)
         head.addWidget(self.btn_new)
         root.addLayout(head)
         self.subtitle = label(S.LIST_SUBTITLE, "subtitle")
         root.addWidget(self.subtitle)
-        root.addSpacing(14)
+
+        # Under the title: the order of the list, and what else the list offers.
+        # The folder is not obvious for someone running the exe (it is under
+        # %LOCALAPPDATA% then), so it is one click away here.
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        self.sort = SortControl(store.sort_key, store.sort_descending)
+        self.sort.changed.connect(store.set_sort)
+        self.sort.changed.connect(self._sorted)      # after the store's: the cards are in the new order
+        self.btn_import = button(S.IMPORT_EXCEL, "link")
+        self.btn_import.clicked.connect(self.import_excel)
+        self.btn_folder = button(S.OPEN_FOLDER, "link")
+        self.btn_folder.clicked.connect(self.open_folder)
+        tools.addWidget(self.sort)
+        tools.addStretch(1)
+        tools.addWidget(self.btn_import)
+        tools.addWidget(self.btn_folder)
+        root.addLayout(tools)
+        root.addSpacing(8)
 
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
@@ -212,6 +310,7 @@ class ListPage(QWidget):
         self._chart_cards = {}
         self._draft_card = None
         self._draft_source = None
+        self._importing = False
         store.changed.connect(self.rebuild)
         store.updated.connect(self.update_chart)
         self.rebuild()
@@ -224,27 +323,46 @@ class ListPage(QWidget):
             widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lay.addWidget(widget)
         lay.addSpacing(18)
+        # The two ways to a first chart, as wide as each other.
         btn = button(S.NEW_CHART, "primary")
+        btn.setMinimumWidth(200)
         btn.clicked.connect(lambda: self.nav.emit("new", None))
         lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addSpacing(6)
+        # An empty list is where someone with a workbook of charts starts.
+        self.btn_import_empty = button(S.IMPORT_EXCEL)
+        self.btn_import_empty.setMinimumWidth(200)
+        self.btn_import_empty.clicked.connect(self.import_excel)
+        lay.addWidget(self.btn_import_empty, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addStretch(1)
         return page
+
+    def _sorted(self, _key, _descending):
+        """A new order is read from the top, not from wherever the list was scrolled to."""
+        self.scroll.verticalScrollBar().setValue(0)
 
     # -- keeping the cards in step with the store ------------------------------
 
     def rebuild(self):
-        """Bring the cards in line with the folder and the draft.
+        """Bring the cards in line with the folder, the draft and the sort.
 
-        When the same charts are simply re-scanned (coming back to the list, a
-        CSV being saved, ...) the existing cards are refreshed in place, so
-        nothing flickers. Cards are rebuilt only when the set of charts changes.
+        When the same charts are simply re-scanned in the same order (coming
+        back to the list, a CSV being saved, ...) the existing cards are
+        refreshed in place, so nothing flickers. Cards are rebuilt only when
+        the set of charts changes or they have to change places: after a
+        sort, the cards are moved rather than rebuilt (see _reorder).
         """
+        self.sort.show_sort(self.store.sort_key, self.store.sort_descending)   # the store decides
         entries = self.store.sorted_entries()
+        stems = [entry.stem for entry in entries]
         source = None if self.store.draft.is_empty() else self.store.draft
         same_draft = source == self._draft_source
-        if [entry.stem for entry in entries] == list(self._chart_cards) and same_draft:
+        if stems == list(self._chart_cards) and same_draft:
             for entry in entries:
                 self._chart_cards[entry.stem].refresh(entry)
+            return
+        if same_draft and stems and set(stems) == set(self._chart_cards):
+            self._reorder(entries)                  # the same charts in another order
             return
 
         for card in list(self._chart_cards.values()) + [self._draft_card]:
@@ -268,16 +386,36 @@ class ListPage(QWidget):
 
         self.stack.setCurrentIndex(1 if (self._chart_cards or self._draft_card) else 0)
 
+    def _reorder(self, entries):
+        """Move the existing cards into the given order, instead of making them
+        all over again. The draft card stays on top, where it was put."""
+        cards = self._chart_cards
+        for card in cards.values():
+            self.cards.removeWidget(card)
+        self._chart_cards = {entry.stem: cards[entry.stem] for entry in entries}
+        for card in self._chart_cards.values():
+            self._insert(card)
+
     def _insert(self, card):
         # before the trailing stretch, so cards stack from the top
         self.cards.insertWidget(self.cards.count() - 1, card)
 
     def update_chart(self, stem):
-        """One chart's check result arrived: refresh just its card."""
+        """One chart's check result arrived: refresh its card and, in 「名前」
+        order, move it where its title (known only now) belongs.
+
+        Until a chart is checked its "name" is its file name, which sorts
+        between the Latin and the kana titles: every chart brought in from
+        Excel starts out that way.
+        """
         card = self._chart_cards.get(stem)
         entry = self.store.entries.get(stem)
-        if card is not None and entry is not None:
-            card.refresh(entry)
+        if card is None or entry is None:
+            return
+        card.refresh(entry)
+        entries = self.store.sorted_entries()
+        if [e.stem for e in entries] != list(self._chart_cards):
+            self._reorder(entries)
 
     # -- actions ---------------------------------------------------------------
 
@@ -304,6 +442,28 @@ class ListPage(QWidget):
             sysutil.open_path(self.store.dir)
         except OSError:   # e.g. Windows has no file manager associated with folders
             self.feedback.error(S.FOLDER_OPEN_FAILED.format(path=self.store.dir))
+
+    def import_excel(self):
+        """「Excelから読み込む」: pick a workbook; its sheets become charts."""
+        if self._importing:
+            return
+        start = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        path, _ = QFileDialog.getOpenFileName(self, S.EXCEL_DIALOG_TITLE, start, S.EXCEL_FILE_FILTER)
+        if not path:
+            return
+        self._set_importing(True)
+        self.feedback.info(S.EXCEL_READING)
+        self.store.import_workbook(path, self._imported)
+
+    def _imported(self, result):
+        self._set_importing(False)
+        self.feedback.excel_result(result)
+
+    def _set_importing(self, busy):
+        """One import at a time: the buttons wait until it is over."""
+        self._importing = busy
+        for widget in (self.btn_import, self.btn_import_empty):
+            widget.setEnabled(not busy)
 
     def _draft_action(self, what, _stem=""):
         if what == "resume":

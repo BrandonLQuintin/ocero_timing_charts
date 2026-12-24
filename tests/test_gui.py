@@ -9,14 +9,18 @@ import shutil
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
+from PySide6.QtWidgets import QFileDialog, QLabel, QLineEdit, QWidget
 
-from chart_samples import BROKEN_SYNTAX, FENCED, JP, LETTERS, OFF_GRID, SINE, STEPPED, WITH_PROSE, write_chart
+from chart_samples import (
+    BROKEN_SYNTAX, FENCED, JP, LETTERS, OFF_GRID, SINE, SLOW, STEPPED, WITH_PROSE, chart_named, write_chart,
+    write_workbook,
+)
 from conftest import settled, spin, wait_until
-from gui import strings as S
+from gui import draft, strings as S
+from gui.widgets import SortControl
 
 NEW_CHART = "timingchart_my_chart"
 
@@ -840,6 +844,9 @@ def test_every_screen_can_be_pictured(qapp, window, charts_dir):
         shots.append(path)
 
     shot("1_list")
+    click(window.list_page.sort._tabs["name"])
+    shot("1b_list_by_name")
+    click(window.list_page.sort._tabs["time"])
     wizard = start_new(window)
     shot("2_wizard_step1_description")
     wizard.btn_examples.setChecked(True)
@@ -860,6 +867,11 @@ def test_every_screen_can_be_pictured(qapp, window, charts_dir):
     window.route("list", None)
     wait_until(qapp, lambda: settled(window))
     shot("7_list_after")
+    click(window.list_page.sort._tabs["name"])
+    shot("7b_list_sorted")
+    click(window.list_page.sort.btn_direction)
+    shot("7c_list_the_other_way")
+    click(window.list_page.sort._tabs["time"])
     window.route("preview", "timingchart_jp")
     shot("8_preview")
     window.route("fix", "timingchart_broken")
@@ -871,4 +883,378 @@ def test_every_screen_can_be_pictured(qapp, window, charts_dir):
     window.wizard_page.name_box.setText("wip")
     click(window.wizard_page.btn_back)
     shot("11_list_with_draft")
-    assert len(shots) == 12
+    assert len(shots) == 15
+
+
+# -- sorting the list ------------------------------------------------------------
+
+
+def laid_out(window):
+    """The cards of the list from top to bottom, as the layout holds them (not
+    as a dictionary happens to be ordered), the draft card included."""
+    from gui.pages.list_page import ChartCard
+
+    layout = window.list_page.cards
+    return [layout.itemAt(index).widget() for index in range(layout.count())
+            if layout.itemAt(index).widget() is not None]
+
+
+def titles(window):
+    from gui.pages.list_page import ChartCard
+
+    return [card.title.text() for card in laid_out(window) if isinstance(card, ChartCard)]
+
+
+def test_the_sort_tabs_order_the_cards_by_time_or_name_in_either_direction(qapp, window, charts_dir):
+    chart_named(charts_dir, "zeta", "Zebra chart", age=0)
+    chart_named(charts_dir, "middle", "chart2", age=25)
+    chart_named(charts_dir, "alpha", "chart10", age=50)
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    page = window.list_page
+    newest, oldest = ["Zebra chart", "chart2", "chart10"], ["chart10", "chart2", "Zebra chart"]
+    a_to_z, z_to_a = ["chart2", "chart10", "Zebra chart"], ["Zebra chart", "chart10", "chart2"]
+    assert titles(window) == newest                                   # how it has always started
+    assert page.sort._tabs["time"].isChecked() and not page.sort._tabs["name"].isChecked()
+    assert page.sort.btn_direction.text() == "↓"
+
+    click(page.sort._tabs["name"])
+    assert titles(window) == a_to_z                                   # names start A to Z
+    assert page.sort._tabs["name"].isChecked() and not page.sort._tabs["time"].isChecked()
+    assert page.sort.btn_direction.text() == "↑"
+    click(page.sort.btn_direction)
+    assert titles(window) == z_to_a and page.sort.btn_direction.text() == "↓"
+    click(page.sort._tabs["name"])                                    # the active tab, clicked again: the other way round
+    assert titles(window) == a_to_z
+    click(page.sort._tabs["time"])
+    assert titles(window) == newest                                   # the time starts with the newest
+    click(page.sort.btn_direction)
+    assert titles(window) == oldest and page.sort.btn_direction.text() == "↑"
+
+
+def test_the_sort_lasts_while_the_window_is_open(qapp, window, charts_dir):
+    chart_named(charts_dir, "zeta", "Zebra chart", age=0)
+    chart_named(charts_dir, "alpha", "Aardvark", age=50)
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    click(window.list_page.sort._tabs["name"])
+    window.route("new", None)
+    window.route("list", None)                                        # coming back does not forget it
+    wait_until(qapp, lambda: settled(window))
+    assert titles(window) == ["Aardvark", "Zebra chart"]
+    assert window.list_page.sort._tabs["name"].isChecked()
+
+
+def test_the_arrow_and_the_tabs_say_what_they_do(qapp):
+    """The arrow is only a picture: what pressing it does is its name (for screen
+    readers too), and the order it gives is in the tool tip."""
+    control = SortControl()
+    arrow = control.btn_direction
+    assert arrow.accessibleName() == S.SORT_FLIP
+    assert arrow.toolTip() == S.SORT_FLIP + f"（{S.SORT_NEWEST_FIRST}）"
+    assert arrow.accessibleDescription() == S.SORT_NEWEST_FIRST
+    assert control._tabs["name"].toolTip() == S.SORT_TAB_HINT.format(field=S.SORT_BY_NAME)
+    control.choose("name")
+    assert arrow.toolTip() == S.SORT_FLIP + f"（{S.SORT_NAME_ASC}）"
+    control.choose("name", True)
+    assert arrow.toolTip() == S.SORT_FLIP + f"（{S.SORT_NAME_DESC}）"
+    control.choose("time", False)
+    assert arrow.toolTip() == S.SORT_FLIP + f"（{S.SORT_OLDEST_FIRST}）"
+    control.deleteLater()
+
+
+# -- charts kept in an Excel file ------------------------------------------------
+
+
+@pytest.fixture
+def choose_file(monkeypatch):
+    """Answer the file dialog with a given path, and remember how it was asked."""
+    asked = []
+
+    def choose(path):
+        def get_open_file_name(parent, title, start, filter_):
+            asked.append((title, filter_))
+            return (str(path), "") if path else ("", "")
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(get_open_file_name))
+        return asked
+
+    return choose
+
+
+def imported_feedback(qapp, window):
+    """The one-line result of an import, once it is in (and not 読み込んでいます…)."""
+    wait_until(qapp, lambda: window.list_page.feedback.text.text() not in ("", S.EXCEL_READING))
+    return window.list_page.feedback.text.text()
+
+
+def test_importing_an_excel_file_adds_its_sheets_and_replaces_a_chart_of_that_name(qapp, window, charts_dir, choose_file):
+    write_chart(charts_dir, "sine", JP)                               # its sheet will replace this chart
+    write_chart(charts_dir, "zzz", SINE)
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    book = write_workbook(charts_dir.parent / "book.xlsx")
+    asked = choose_file(book)
+
+    assert window.list_page.btn_import.text() == S.IMPORT_EXCEL
+    click(window.list_page.btn_import)
+    assert imported_feedback(qapp, window) == S.EXCEL_IMPORTED.format(
+        count=3, new=2, replaced=1,
+        names="「sine」" + S.EXCEL_REPLACED_MARK + "、「ファン ON-OFF」、「broken」")
+    assert asked == [(S.EXCEL_DIALOG_TITLE, S.EXCEL_FILE_FILTER)]
+    assert window.list_page.feedback.text.objectName() == "status"                 # good news, not an error
+    wait_until(qapp, lambda: settled(window))
+    cards = window.list_page._chart_cards
+    assert sorted(cards) == ["timingchart_broken", "timingchart_sine", "timingchart_zzz", "timingchart_ファン_on-off"]
+    assert cards["timingchart_sine"].title.text() == "Sine vs clock"                # the imported version
+    assert cards["timingchart_zzz"].title.text() == "Sine vs clock"                 # not in the workbook: untouched
+    assert cards["timingchart_broken"].objectName() == "cardError"                  # bad code is a red card, as always
+    assert not cards["timingchart_broken"].btn_fix.isHidden()
+
+
+def test_cancelling_the_file_dialog_imports_nothing(qapp, window, charts_dir, choose_file):
+    write_chart(charts_dir, "sine", JP)
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    choose_file(None)
+    click(window.list_page.btn_import)
+    spin(qapp, 0.3)
+    assert window.list_page.feedback.text.text() == ""
+    assert [path.name for path in charts_dir.glob("timingchart_*.py")] == ["timingchart_sine.py"]
+
+
+def test_an_empty_list_offers_the_import_too(qapp, window, charts_dir, choose_file):
+    assert window.list_page.stack.currentIndex() == 0
+    assert not window.list_page.btn_import_empty.isHidden()
+    choose_file(write_workbook(charts_dir.parent / "book.xlsx", {"first": SINE}))
+    click(window.list_page.btn_import_empty)
+    assert imported_feedback(qapp, window) == S.EXCEL_IMPORTED.format(
+        count=1, new=1, replaced=0, names="「first」")
+    wait_until(qapp, lambda: settled(window))
+    assert titles(window) == ["Sine vs clock"] and window.list_page.stack.currentIndex() == 1
+
+
+def test_a_file_that_is_not_excel_is_explained(qapp, window, charts_dir, choose_file):
+    old = charts_dir.parent / "book.xls"
+    old.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+    choose_file(old)
+    click(window.list_page.btn_import)
+    assert imported_feedback(qapp, window) == S.EXCEL_NOT_XLSX
+    assert window.list_page.feedback.text.objectName() == "statusError"
+    assert not list(charts_dir.glob("timingchart_*.py"))
+
+
+def test_a_workbook_with_nothing_in_the_cells_says_so(qapp, window, charts_dir, choose_file):
+    choose_file(write_workbook(charts_dir.parent / "book.xlsx", {"a": None}))
+    click(window.list_page.btn_import)
+    assert imported_feedback(qapp, window) == S.EXCEL_NOTHING
+
+
+def test_the_import_report_goes_sheet_by_sheet(qapp):
+    """Which ones came in, which of those replaced a chart, and what did not work."""
+    from gui.widgets import Feedback
+
+    feedback = Feedback()
+    nothing = {"skipped": [], "failed": []}
+    sheets = [{"sheet": f"s{i}", "stem": f"timingchart_s{i}", "replaced": i % 2 == 0} for i in range(7)]
+    feedback.excel_result({"ok": True, "imported": sheets, "new": 3, "replaced": 4, **nothing})
+    assert feedback.text.text() == " ".join([
+        S.EXCEL_IMPORTED.format(
+            count=7, new=3, replaced=4,
+            names="「s0」（上書き）、「s1」、「s2」（上書き）、「s3」、「s4」（上書き）" + S.EXCEL_AND_MORE.format(count=2)),
+        S.EXCEL_REPLACED_LIST.format(names="「s0」、「s2」、「s4」、「s6」"),      # s6 is beyond the five named above
+    ])
+    assert feedback.text.objectName() == "status"
+
+    def report(imported, new, replaced, skipped, failed):
+        feedback.excel_result({"ok": True, "imported": imported, "new": new, "replaced": replaced,
+                               "skipped": skipped, "failed": failed})
+        return feedback.text.text()
+
+    text = report(sheets[1:2], 1, 0,
+                  [{"sheet": "___", "reason": "name"}, {"sheet": "fan_on", "reason": "same_name", "other": "fan on"}],
+                  [{"sheet": "s9", "error": "used by another process", "when": "save"}])
+    assert text == " ".join([
+        S.EXCEL_IMPORTED.format(count=1, new=1, replaced=0, names="「s1」"),
+        S.EXCEL_SKIPPED.format(count=1),
+        S.EXCEL_SKIPPED_SAME_NAME.format(sheet="fan_on", other="fan on"),
+        S.EXCEL_FAILED_SHEETS.format(count=1, names="「s9」", error="used by another process"),
+        S.EXCEL_LOCKED_HINT,
+    ])
+    assert feedback.text.objectName() == "statusError"
+
+    # nothing came in because every sheet was passed over: that is said, not "nothing in the cells"
+    text = report([], 0, 0, [{"sheet": "___", "reason": "name"}], [])
+    assert text == S.EXCEL_SKIPPED.format(count=1)
+    assert feedback.text.objectName() == "status"
+
+    # more sheets with one file name than there are sentences for
+    same = [{"sheet": f"s{i}", "reason": "same_name", "other": "first"} for i in range(5)]
+    text = report([], 0, 0, same, [])
+    assert text == " ".join([S.EXCEL_SKIPPED_SAME_NAME.format(sheet=f"s{i}", other="first") for i in range(3)]
+                            + [S.EXCEL_SKIPPED_SAME_MORE.format(count=2)])
+
+    # failures of different kinds are not summed up under one error
+    locked = {"error": "used by another process", "when": "save"}
+    text = report([], 0, 0, [], [
+        {"sheet": "a", **locked}, {"sheet": "b", "error": "KeyError: 'Q10'", "when": "read"}, {"sheet": "c", **locked},
+    ])
+    assert text == " ".join([
+        S.EXCEL_FAILED_SHEETS.format(count=2, names="「a」、「c」", error="used by another process"),
+        S.EXCEL_FAILED_SHEETS.format(count=1, names="「b」", error="KeyError: 'Q10'"),
+        S.EXCEL_LOCKED_HINT,                        # only for the ones that could not be saved
+    ])
+    assert feedback.text.objectName() == "statusError"
+
+    # a sheet that could not be read is not a file open in another program: no such hint
+    text = report([], 0, 0, [], [{"sheet": "x", "error": "KeyError: 'Q10'", "when": "read"}])
+    assert text == S.EXCEL_FAILED_SHEETS.format(count=1, names="「x」", error="KeyError: 'Q10'")
+    feedback.deleteLater()
+
+
+def test_the_import_buttons_wait_until_the_import_is_over(qapp, window, charts_dir, choose_file, monkeypatch):
+    """Two imports of one workbook at once used to lose each other's files."""
+    import threading
+
+    gate = threading.Event()
+    real = window.store._import_sheets
+
+    def slow(path):
+        gate.wait(10)
+        return real(path)
+
+    monkeypatch.setattr(window.store, "_import_sheets", slow)
+    page = window.list_page
+    asked = choose_file(write_workbook(charts_dir.parent / "book.xlsx", {"a": SINE}))
+    click(page.btn_import)
+    spin(qapp, 0.2)
+    assert page.feedback.text.text() == S.EXCEL_READING
+    assert not page.btn_import.isEnabled() and not page.btn_import_empty.isEnabled()
+    click(page.btn_import)                                   # disabled: no second file dialog
+    assert len(asked) == 1
+
+    gate.set()
+    assert imported_feedback(qapp, window) == S.EXCEL_IMPORTED.format(count=1, new=1, replaced=0, names="「a」")
+    assert page.btn_import.isEnabled() and page.btn_import_empty.isEnabled()
+
+
+def test_in_name_order_a_card_moves_to_its_place_once_its_title_is_known(qapp, window, charts_dir):
+    """What an Excel import does: charts appear whose titles are known only
+    after their checks. By file name they sort before the kana titles (a Latin
+    letter comes first), by title somewhere else entirely."""
+    chart_named(charts_dir, "aardvark", "アームレスト", age=0)
+    chart_named(charts_dir, "switch", "スイッチ", age=10)
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    click(window.list_page.sort._tabs["name"])
+    # a slow chart, so that the state before its check is over can be looked at
+    write_chart(charts_dir, "new", SLOW.replace('Chart("Sine vs clock")', 'Chart("クロック")'))
+    wait_until(qapp, lambda: "timingchart_new" in window.list_page._chart_cards)
+    card = window.list_page._chart_cards["timingchart_new"]
+    assert titles(window) == ["timingchart_new", "アームレスト", "スイッチ"]   # by its file name until it is checked
+    wait_until(qapp, lambda: card.title.text() == "クロック")
+    qapp.processEvents()
+    assert titles(window) == ["アームレスト", "クロック", "スイッチ"]     # moved to where its title belongs
+    assert window.list_page._chart_cards["timingchart_new"] is card        # the same card, moved, not made again
+
+
+def test_the_draft_card_stays_on_top_whatever_the_sort(qapp, window, charts_dir):
+    from gui import draft
+    from gui.pages.list_page import ChartCard, DraftCard
+
+    chart_named(charts_dir, "aaa", "Aardvark", age=0)
+    chart_named(charts_dir, "zzz", "Zebra", age=50)
+    window.store.save_draft(draft.Draft(description=" unfinished"))
+    for key, descending in (("name", False), ("name", True), ("time", False), ("time", True)):
+        window.store.set_sort(key, descending)
+        wait_until(qapp, lambda: settled(window))
+        assert [type(card) for card in laid_out(window)] == [DraftCard, ChartCard, ChartCard], (key, descending)
+    window.store.clear_draft()
+
+
+def test_a_new_order_is_read_from_the_top(qapp, window, charts_dir):
+    for index in range(14):
+        chart_named(charts_dir, f"c{index:02}", f"Chart {index}", age=index)
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    page = window.list_page
+    bar = page.scroll.verticalScrollBar()
+    assert bar.maximum() > 0
+    bar.setValue(bar.maximum())                               # scrolled to the bottom of the list
+    qapp.processEvents()
+    assert bar.value() == bar.maximum()
+    click(page.sort._tabs["name"])
+    assert bar.value() == 0
+
+
+def test_cards_fit_the_window_however_long_a_title_is(qapp, window, charts_dir):
+    """A long title used to make every card wider than the window, which pushed
+    the buttons on its right, 「⋯」 among them, out of view."""
+    from gui.pages.list_page import _plain_tool_tip
+
+    long_title = "アームレストECUの起動から操作までのタイミングを、とても長いタイトルで示したチャート" * 2
+    stem = "long_file_name_that_needs_eliding_in_a_narrow_window"      # 70 characters: elided on any font
+    chart_named(charts_dir, stem, long_title, age=0)
+    write_chart(charts_dir, "broken", BROKEN_SYNTAX)
+    window.resize(760, 560)                                   # the smallest the window gets
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    page = window.list_page
+    viewport = page.scroll.viewport().width()
+    card = page._chart_cards[f"timingchart_{stem}"]
+    assert card.width() <= viewport
+    more = card.more                                          # the way to コードを表示 / 削除 / ...
+    assert not more.isHidden()
+    assert more.mapTo(card, QPoint(0, 0)).x() + more.width() <= card.width()
+    assert card.title.text().endswith("…") and card.title.toolTip() == _plain_tool_tip(long_title)
+    assert "…" in card.file_name.text() and card.file_name.text().endswith(".py")   # elided in the middle, its end kept
+    assert card.file_name.toolTip() == _plain_tool_tip(f"timingchart_{stem}.py")
+    broken = page._chart_cards["timingchart_broken"]
+    assert broken.width() <= viewport
+    assert "…" in broken.error.text() and broken.error.toolTip() == _plain_tool_tip(broken_error(broken))
+
+
+def broken_error(card):
+    """The error a card shows, in full: as its tool tip has it, unescaped."""
+    from gui.pages.list_page import _plain_tool_tip
+
+    entry_error = card._full["error"]
+    assert card.error.toolTip() == _plain_tool_tip(entry_error)
+    return entry_error
+
+
+def test_a_long_unfinished_description_does_not_hide_the_way_back_to_it(qapp, window, charts_dir):
+    """「続きから始める」 and 「やめる」 are the whole point of the draft card: a
+    trainee who wrote two sentences must still be able to reach them."""
+    from gui.pages.list_page import DraftCard, _plain_tool_tip
+
+    description = "クロックは周期 1 ms で、DATA はクロックの立ち上がりから 10 µs 後に 1 になり、30 µs 後に 0 に戻る。" * 2
+    chart_named(charts_dir, "jp", "12ビットDACステップ出力とおもしろアナログ正弦波の比較", age=0)
+    window.store.save_draft(draft.Draft(description=description))
+    window.resize(1040, 760)                                  # the default size
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    page = window.list_page
+    viewport = page.scroll.viewport().width()
+    draft_card = page._draft_card
+    assert isinstance(draft_card, DraftCard)
+    assert draft_card.width() <= viewport
+    for name in ("btn_resume", "btn_discard"):
+        widget = getattr(draft_card, name)
+        assert widget.mapTo(draft_card, QPoint(0, 0)).x() + widget.width() <= draft_card.width(), name
+    assert draft_card.summary.text().endswith("…")
+    assert draft_card.summary.toolTip() == _plain_tool_tip(" ".join(description.split()))
+    chart_card = page._chart_cards["timingchart_jp"]
+    assert chart_card.width() <= viewport                     # one wide card used to stretch them all
+    assert not chart_card.more.isHidden()
+    assert chart_card.more.mapTo(chart_card, QPoint(0, 0)).x() + chart_card.more.width() <= chart_card.width()
+    window.store.clear_draft()
+
+
+def test_a_title_that_fits_is_shown_in_full_in_a_wide_window(qapp, window, charts_dir):
+    chart_named(charts_dir, "jp_title", "12ビットDACステップ出力とおもしろアナログ正弦波の比較", age=0)
+    window.resize(1200, 760)                                 # at the default width this title is elided (with its tool tip)
+    window.route("list", None)
+    wait_until(qapp, lambda: settled(window))
+    card = window.list_page._chart_cards["timingchart_jp_title"]
+    assert card.title.text() == "12ビットDACステップ出力とおもしろアナログ正弦波の比較" and card.title.toolTip() == ""
+    assert not card.more.isHidden() and card.more.mapTo(card, QPoint(0, 0)).x() + card.more.width() <= card.width()

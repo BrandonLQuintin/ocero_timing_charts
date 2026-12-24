@@ -1,27 +1,32 @@
-"""gui/store.py: which charts exist and what state each one is in.
+"""gui/store.py: which charts exist, in what order, and what state each is in.
 
 The store is the only place that talks to the worker (chartworker.py, or in
-the released exe the program itself). Worker calls run on background threads
-and their results come back to the GUI thread through signals, so the window
-stays responsive and never runs chart code or matplotlib itself. (That is also
-why this module must not import chartlib.)
+the released exe the program itself) and to the chart files. Worker calls and
+imports run on background threads and their results come back to the GUI
+thread through signals, so the window stays responsive and never runs chart
+code or matplotlib itself. (That is also why this module must not import
+chartlib.)
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import traceback
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
-from . import draft, paths
+from . import draft, excel_import, paths
 from .paste_import import PREFIX, SUFFIX
 
 WORKER = paths.resource_dir() / "chartworker.py"   # from a source checkout
@@ -31,8 +36,33 @@ CACHE_DIR = ".cache"
 CACHE_VERSION = 2
 WORKER_TIMEOUT = 20.0   # seconds per chart: one that loops forever only stalls itself
 MAX_PARALLEL = 3        # charts checked at the same time
+TEMP_AGE = 3600.0       # seconds: the temp file of a save older than this was left behind by one that died
+SORT_TIME, SORT_NAME = "time", "name"   # what the list can be sorted by
 # Windows: the worker must not flash a console window
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_DIGITS = re.compile(r"(\d+)")
+_DIGITS_IN_KEY = 30     # Python will not make an int of a much longer run, and no title means it
+
+
+def _natural_key(text):
+    """"chart2" before "chart10": runs of digits compare as numbers, and letters
+    ignore their case.
+
+    A key is (the key proper, the text itself). Inside the key proper, even
+    positions are always text and odd ones always numbers, so any two can be
+    compared: the text must stay OUT of it, where it would land on a position
+    of the other kind ("fan" next to "fan2" is ('fan') next to ('fan', 2, ''),
+    and a tuple element after that would be a string against a number). The
+    text comes second so that names that read as one number ("v01" and "v1",
+    "1.05" and "1.5") are still told apart.
+    """
+    key = []
+    for index, part in enumerate(_DIGITS.split(text)):
+        if index % 2:
+            key.append(int(part[:_DIGITS_IN_KEY]))
+        else:
+            key.append(part.casefold())
+    return tuple(key), text
 
 
 @dataclass
@@ -147,7 +177,7 @@ class _Bridge(QObject):
 
 
 class ChartStore(QObject):
-    changed = Signal()      # charts were added, removed or renamed
+    changed = Signal()      # the list must be rebuilt: charts were added, removed or renamed, or the sort changed
     updated = Signal(str)   # a check result arrived for this file stem
 
     def __init__(self, charts_dir, worker_timeout=WORKER_TIMEOUT, parent=None):
@@ -160,6 +190,8 @@ class ChartStore(QObject):
         self.draft = draft.load(self.draft_path)
         self.worker_timeout = worker_timeout
         self.entries = {}
+        self.sort_key = SORT_TIME            # the list starts with the newest chart
+        self.sort_descending = True
         self._pending = set()      # stems with a check in flight
         self._waiters = {}         # stem -> callbacks for the next result
         self._bridges = set()
@@ -178,7 +210,29 @@ class ChartStore(QObject):
     # -- what exists ----------------------------------------------------------
 
     def sorted_entries(self):
-        return sorted(self.entries.values(), key=lambda e: (-e.mtime, e.stem))
+        """The charts in the order the list shows them (see set_sort).
+
+        Charts that are equal in that order keep the file-name order, A to Z,
+        whichever way the list goes: the sorts below are stable on a list that
+        starts out in that order.
+        """
+        entries = sorted(self.entries.values(), key=lambda e: _natural_key(e.stem))
+        if self.sort_key == SORT_NAME:
+            # what the card shows: the chart's title, or the file name when it has none
+            entries.sort(key=lambda e: _natural_key(e.display_title), reverse=self.sort_descending)
+        else:
+            entries.sort(key=lambda e: e.mtime, reverse=self.sort_descending)
+        return entries
+
+    def set_sort(self, key, descending):
+        """Sort the list by "time" (when the file last changed) or by "name".
+        Lasts for as long as the window is open."""
+        if key not in (SORT_TIME, SORT_NAME):
+            raise ValueError(f"cannot sort by {key!r}")
+        if (key, descending) == (self.sort_key, self.sort_descending):
+            return
+        self.sort_key, self.sort_descending = key, descending
+        self.changed.emit()
 
     def stop_watching(self):
         """Forget the folder, so no check can be started from here on. For a
@@ -194,6 +248,8 @@ class ChartStore(QObject):
             paths = list(self.dir.iterdir())
         except OSError:
             paths = []
+        for path in paths:
+            self._drop_stale_temp(path)
         for path in paths:
             lower = path.name.lower()
             if not (lower.startswith(PREFIX) and lower.endswith(SUFFIX)):
@@ -223,6 +279,20 @@ class ChartStore(QObject):
         for stem, entry in found.items():
             if not entry.checked:
                 self.check(stem)
+
+    @staticmethod
+    def _drop_stale_temp(path):
+        """Remove the temp file of a save that was cut off before it could
+        rename its file (each save writes through one of its own). One that is
+        an hour old belongs to no save that is still running."""
+        lower = path.name.lower()
+        if not (lower.startswith(PREFIX) and ".py." in lower and lower.endswith(".tmp")):
+            return
+        try:
+            if time.time() - path.stat().st_mtime > TEMP_AGE:
+                path.unlink()
+        except OSError:
+            pass
 
     def check(self, stem, on_done=None):
         """(Re)check a chart; on_done(entry_or_None) runs later on the GUI thread."""
@@ -259,7 +329,9 @@ class ChartStore(QObject):
         locked by Excel, OneDrive or antivirus); the caller tells the user.
         """
         path = self.source_path(stem)
-        tmp = path.with_name(path.name + ".tmp")
+        # A temp file of its own for each save: the wizard and an import, or two
+        # imports, can write at the same time, and must not write through one name.
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
         try:
             tmp.write_text(code, encoding="utf-8", newline="\n")
             os.replace(tmp, path)
@@ -295,6 +367,69 @@ class ChartStore(QObject):
     def clear_draft(self):
         self.draft = draft.Draft()
         draft.clear(self.draft_path)
+
+    # -- charts kept in an Excel file -----------------------------------------
+
+    def import_workbook(self, path, on_done):
+        """Read cell Q10 of every sheet of an Excel file and write each as a
+        chart file named after its sheet (timingchart_<sheet name>.py).
+
+        A chart with that name is replaced, without asking: the workbook is
+        the newer version, which is what the import is for. A chart is never
+        touched unless a sheet is named after it. The result says, sheet by
+        sheet, what came in, what it replaced and what did not work. The file
+        is read on a background thread; on_done(result) runs on the GUI
+        thread, after the folder has been scanned so that the new charts are
+        being checked.
+        """
+        def done(result):
+            try:
+                if result.get("ok"):
+                    self.scan()
+            except Exception:             # never let a background error vanish
+                traceback.print_exc()
+            finally:
+                # whatever went on above, the list must hear that the import is over
+                on_done(result)
+
+        self._spawn(lambda: self._import_sheets(path), done)
+
+    def _import_sheets(self, path):
+        """The import itself. Runs on a background thread: it touches files,
+        never the entries."""
+        try:
+            sheets, problems = excel_import.read_workbook(path)
+        except OSError as exc:
+            return {"ok": False, "kind": "excel", "reason": "file", "error": exc.strerror or str(exc)}
+        except excel_import.NotExcel as exc:
+            return {"ok": False, "kind": "excel", "reason": exc.reason, "error": str(exc)}
+        except ImportError as exc:         # the Excel reader is part of the program: a broken installation
+            return {"ok": False, "kind": "excel", "reason": "library", "error": str(exc)}
+        report = {"ok": True, "imported": [], "new": 0, "replaced": 0, "skipped": [], "failed": []}
+        claimed = {}       # file stem, as Windows compares it -> the sheet it belongs to
+        for sheet in sheets:
+            stem = excel_import.sheet_stem(sheet.sheet)
+            if not stem:
+                report["skipped"].append({"sheet": sheet.sheet, "reason": "name"})
+                continue
+            other = claimed.get(stem.upper())    # "fan on" and "fan_on" are one file. Upper case is
+            if other is not None:                # how Windows tells file names apart ("ı" from "I" too)
+                # The second sheet must not replace the first, and a made-up name
+                # of its own could land on a chart that has nothing to do with it.
+                report["skipped"].append({"sheet": sheet.sheet, "reason": "same_name", "other": other})
+                continue
+            claimed[stem.upper()] = sheet.sheet
+            replaced = self.source_path(stem).exists()
+            try:
+                self.save_source(stem, sheet.code)
+            except OSError as exc:             # locked by an editor: the others still go in
+                report["failed"].append({"sheet": sheet.sheet, "error": exc.strerror or str(exc), "when": "save"})
+                continue
+            report["imported"].append({"sheet": sheet.sheet, "stem": stem, "replaced": replaced})
+            report["replaced" if replaced else "new"] += 1
+        for problem in problems:
+            report["failed"].append({"sheet": problem.sheet, "error": problem.error, "when": "read"})
+        return report
 
     # -- worker jobs ----------------------------------------------------------
 

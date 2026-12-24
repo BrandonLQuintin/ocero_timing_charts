@@ -102,6 +102,7 @@ def test_the_smoke_test_checks_a_chart_from_start_to_finish(qapp, tmp_path):
     assert report["title"] == "Smoke test" and report["signals"] == 2
     assert report["span"] == "0〜0.1"
     assert report["csv"] == "timingchart_smoke.csv" and report["png"] == "timingchart_smoke.png"
+    assert report["excel"] == "timingchart_imported.py"     # a chart brought in from an Excel file, and checked
     assert report["version"] == __version__ and report["frozen"] is False
 
 
@@ -142,6 +143,27 @@ def test_the_smoke_test_reports_a_window_that_cannot_be_built(qapp, monkeypatch,
     code, report = smoke(tmp_path)
     assert code == 1
     assert report["ok"] is False and "Qt is broken" in report["error"]
+
+
+def test_the_smoke_test_fails_when_openpyxl_is_missing_from_the_program(tmp_path, monkeypatch):
+    """Reading Excel is the only part of the program that needs openpyxl. If the
+    copy inside the exe is missing, the release build must notice it here."""
+    monkeypatch.setitem(sys.modules, "openpyxl", None)       # as when the library was not bundled
+    code, report = smoke(tmp_path)
+    assert code == 1 and report["ok"] is False and report["kind"] == "excel"
+    assert "openpyxl" in report["error"]
+
+
+def test_the_smoke_test_fails_when_the_excel_import_does_not_work(qapp, monkeypatch, tmp_path):
+    import gui.excel_import as excel_import
+
+    def unreadable(path, cell=excel_import.CELL):
+        raise OSError("disk error")
+
+    monkeypatch.setattr(excel_import, "read_workbook", unreadable)
+    code, report = smoke(tmp_path)
+    assert code == 1 and report["ok"] is False and report["kind"] == "excel"
+    assert "Excel import failed" in report["error"] and "disk error" in report["error"]
 
 
 # -- the log of a launch without a console --------------------------------------

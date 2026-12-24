@@ -172,6 +172,7 @@ def run(charts_dir=None):
 # -- the smoke test (the release build runs it on the finished exe) ------------
 
 SMOKE_STEM = "timingchart_smoke"
+IMPORTED_STEM = "timingchart_imported"   # the chart the smoke test brings in from an Excel file
 # In the form chatbot.md asks for (one time step for the whole chart), so the
 # smoke test exercises the builder as the trainees' charts use it.
 SMOKE_CHART = '''"""The chart the smoke test checks: a clock and an analog curve on one time step."""
@@ -191,10 +192,10 @@ def smoke_test(timeout=240.0):
 
     The real window, on a temporary folder with one chart in it; the worker
     (the program started again as a separate process) checks the chart; a CSV
-    is saved. Returns a small report whose ``ok`` is True only if all of that
-    worked. Events are pumped by hand instead of app.exec(), so it ends by
-    itself; the first launch on a PC is allowed its slow start (the worker
-    builds matplotlib's font cache then).
+    is saved; a chart is brought in from an Excel file. Returns a small report
+    whose ``ok`` is True only if all of that worked. Events are pumped by hand
+    instead of app.exec(), so it ends by itself; the first launch on a PC is
+    allowed its slow start (the worker builds matplotlib's font cache then).
     """
     result = {"ok": False, "kind": "smoke", "version": __version__,
               "frozen": paths.is_frozen(), "python": sys.version.split()[0]}
@@ -218,6 +219,34 @@ def smoke_test(timeout=240.0):
                 time.sleep(0.01)
             return True
 
+        def import_a_workbook():
+            """The last leg: a chart out of an Excel file. This is the only
+            part of the program that needs openpyxl, so it is the one that
+            proves the copy inside the exe works. None when all went well."""
+            import openpyxl   # written with the same library that reads it
+
+            from . import excel_import
+
+            book = openpyxl.Workbook()
+            book.active.title = "imported"
+            book.active[excel_import.CELL] = SMOKE_CHART
+            book_path = folder / "smoke.xlsx"
+            book.save(book_path)
+            reports = []
+            window.store.import_workbook(str(book_path), reports.append)
+            if not wait_for(lambda: bool(reports)):
+                return "the Excel import did not answer in time"
+            if not reports[0].get("ok"):
+                return f"the Excel import failed: {reports[0]}"
+            imported = window.store.entries.get(IMPORTED_STEM)
+            if imported is None or not wait_for(lambda: imported.checked):
+                return "the chart brought in from Excel was not checked in time"
+            if not imported.ok:
+                return f"the chart brought in from Excel failed its check: {imported.error}"
+            if not window.store.source_path(IMPORTED_STEM).exists():
+                return "the chart brought in from Excel is not in the folder"
+            return None
+
         window.store.scan()
         entry = window.store.entries.get(SMOKE_STEM)
         if entry is None:
@@ -238,8 +267,15 @@ def smoke_test(timeout=240.0):
             elif not entry.csv_path.exists():
                 result["error"] = f"the worker said the CSV was saved, but {entry.csv_path.name} is not there"
             else:
-                result.update(ok=True, title=entry.title, signals=entry.signals, span=entry.span,
-                              png=entry.png.name, csv=entry.csv_path.name)
+                try:
+                    problem = import_a_workbook()
+                except Exception as exc:   # the Excel part is broken, e.g. openpyxl missing from the exe
+                    problem = f"the Excel import raised {type(exc).__name__}: {exc}"
+                if problem:
+                    result.update(kind="excel", error=problem)
+                else:
+                    result.update(ok=True, title=entry.title, signals=entry.signals, span=entry.span,
+                                  png=entry.png.name, csv=entry.csv_path.name, excel=IMPORTED_STEM + ".py")
     except Exception as exc:   # never let a background error vanish
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:

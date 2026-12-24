@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap, QGuiApplication
 from PySide6.QtWidgets import (
     QDialog, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget,
@@ -46,6 +46,66 @@ def discard(widget):
     widget.hide()
     widget.setParent(None)
     widget.deleteLater()
+
+
+SORT_WORDS = {
+    ("time", True): S.SORT_NEWEST_FIRST, ("time", False): S.SORT_OLDEST_FIRST,
+    ("name", True): S.SORT_NAME_DESC, ("name", False): S.SORT_NAME_ASC,
+}
+
+
+class SortControl(QWidget):
+    """並べ替え: which field the list is sorted by, and in which direction.
+
+    Two tabs (更新日時 / 名前) and one arrow. Clicking the tab that is already
+    active turns the order around, like the column header of a file manager.
+    The store decides the sort; show_sort() keeps the control in step with it.
+    """
+
+    changed = Signal(str, bool)   # (field, descending)
+
+    def __init__(self, key="time", descending=True, parent=None):
+        super().__init__(parent)
+        self.setObjectName("sortControl")
+        self.key, self.descending = None, None
+        self._tabs = {}
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        for field, text in (("time", S.SORT_BY_TIME), ("name", S.SORT_BY_NAME)):
+            tab = button(text, "tab")
+            tab.setCheckable(True)
+            tab.setToolTip(S.SORT_TAB_HINT.format(field=text))
+            tab.clicked.connect(lambda _checked=False, field=field: self.choose(field))
+            row.addWidget(tab)
+            self._tabs[field] = tab
+        self.btn_direction = button("", "direction")
+        self.btn_direction.setAccessibleName(S.SORT_FLIP)
+        self.btn_direction.clicked.connect(lambda: self.choose(self.key, not self.descending))
+        row.addWidget(self.btn_direction)
+        self.show_sort(key, descending)
+
+    def choose(self, key, descending=None):
+        """Pick a field. Without a direction, the field's natural one: newest
+        first for the time, A to Z for names."""
+        if key == self.key and descending is None:
+            descending = not self.descending
+        elif descending is None:
+            descending = key == "time"
+        self.show_sort(key, descending)
+        self.changed.emit(key, descending)
+
+    def show_sort(self, key, descending):
+        """Show a sort chosen elsewhere. Says nothing about it."""
+        self.key, self.descending = key, descending
+        for field, tab in self._tabs.items():
+            tab.setChecked(field == key)
+        self.btn_direction.setText("↓" if descending else "↑")
+        # The arrow only says which way; the words say what pressing it does,
+        # and for screen readers what the order is now.
+        words = SORT_WORDS[(key, descending)]
+        self.btn_direction.setToolTip(S.SORT_FLIP + f"（{words}）")
+        self.btn_direction.setAccessibleDescription(words)
 
 
 class Stepper(QWidget):
@@ -144,8 +204,8 @@ class Picture(QLabel):
 
 
 class Feedback(QWidget):
-    """The one-line result of an action (save CSV, save picture), with a
-    shortcut to open the saved file."""
+    """The one-line result of an action (save CSV, save picture, read an Excel
+    file), with a shortcut to open the saved file."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -199,6 +259,70 @@ class Feedback(QWidget):
             self._set(S.IMAGE_SAVED.format(path=path), False, None)
         else:
             self._set(S.IMAGE_FAILED.format(error=result.get("error") or ""), True, None)
+
+    def excel_result(self, result):
+        """Show the outcome of 「Excelから読み込む」, sheet by sheet: what came
+        in, which of those replaced a chart, and what did not work and why."""
+        if not result.get("ok"):
+            reason = result.get("reason")
+            error = result.get("error") or ""
+            if reason == "not_xlsx":
+                self._set(S.EXCEL_NOT_XLSX, True, None)
+            elif reason == "not_workbook":
+                self._set(S.EXCEL_NOT_WORKBOOK, True, None)
+            elif reason == "file":
+                self._set(S.EXCEL_CANNOT_OPEN.format(error=error), True, None)
+            elif reason == "library":
+                self._set(S.EXCEL_NO_LIBRARY, True, None)
+            else:
+                self._set(S.EXCEL_CANNOT_READ.format(error=error), True, None)
+            return
+        imported, failed, skipped = result["imported"], result["failed"], result["skipped"]
+        if not imported and not failed and not skipped:
+            self._set(S.EXCEL_NOTHING, False, None)
+            return
+
+        def listed(shown):                   # up to five, then ほかN件
+            names = "、".join(shown[:5])
+            if len(shown) > 5:
+                names += S.EXCEL_AND_MORE.format(count=len(shown) - 5)
+            return names
+
+        parts = []
+        if imported:
+            # 「sine」（上書き） for one that replaced a chart
+            shown = [f"「{chart['sheet']}」" + (S.EXCEL_REPLACED_MARK if chart.get("replaced") else "")
+                     for chart in imported]
+            parts.append(S.EXCEL_IMPORTED.format(count=len(imported), new=result["new"],
+                                                 replaced=result["replaced"], names=listed(shown)))
+            if any(chart.get("replaced") for chart in imported[5:]):
+                # the line above names five sheets at most: say which of the rest replaced a chart
+                replaced = [f"「{chart['sheet']}」" for chart in imported if chart.get("replaced")]
+                parts.append(S.EXCEL_REPLACED_LIST.format(names=listed(replaced)))
+        unusable = [item for item in skipped if item["reason"] == "name"]
+        if unusable:
+            parts.append(S.EXCEL_SKIPPED.format(count=len(unusable)))
+        same = [item for item in skipped if item["reason"] == "same_name"]
+        for item in same[:3]:
+            parts.append(S.EXCEL_SKIPPED_SAME_NAME.format(sheet=item["sheet"], other=item["other"]))
+        if len(same) > 3:
+            parts.append(S.EXCEL_SKIPPED_SAME_MORE.format(count=len(same) - 3))
+        if failed:
+            # sheets that failed for the same reason are said together: one error
+            # must not stand in for a different one
+            groups, order = {}, []
+            for item in failed:
+                key = (item.get("when"), item.get("error") or "")
+                if key not in groups:
+                    groups[key] = []
+                    order.append(key)
+                groups[key].append(f"「{item['sheet']}」")
+            for when, error in order:
+                parts.append(S.EXCEL_FAILED_SHEETS.format(count=len(groups[(when, error)]),
+                                                          names=listed(groups[(when, error)]), error=error))
+            if any(when == "save" for when, _error in order):
+                parts.append(S.EXCEL_LOCKED_HINT)
+        self._set(" ".join(parts), bool(failed), None)
 
 
 class CodeDialog(QDialog):

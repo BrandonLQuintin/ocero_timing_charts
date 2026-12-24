@@ -160,6 +160,44 @@ PREVIEW_UNAVAILABLE_TEXT = "このチャートにはエラーがあります。�
 OPEN_FAILED = "{path} を開けませんでした。「フォルダを開く」から、手動で開いてください。"
 FOLDER_OPEN_FAILED = "{path} を開けませんでした。エクスプローラーでこの場所を開いてください。"
 
+# -- sorting the list ----------------------------------------------------------
+SORT_BY_TIME = "更新日時"
+SORT_BY_NAME = "名前"
+SORT_NEWEST_FIRST = "更新日時：新しい順"
+SORT_OLDEST_FIRST = "更新日時：古い順"
+SORT_NAME_ASC = "名前：昇順（A→Z、あ→ん）"
+SORT_NAME_DESC = "名前：降順（Z→A、ん→あ）"
+SORT_FLIP = "並び順を反転"
+SORT_TAB_HINT = "{field}で並べ替えます。選択中の項目をもう一度押すと、並び順が反転します。"
+
+# -- charts kept in an Excel file ----------------------------------------------
+IMPORT_EXCEL = "Excelから読み込む"
+EXCEL_DIALOG_TITLE = "読み込むExcelファイル"
+EXCEL_FILE_FILTER = "Excel ブック (*.xlsx *.xlsm)"
+EXCEL_READING = "読み込んでいます…"
+EXCEL_NOT_XLSX = (
+    "Excelのブックとして開けませんでした。"
+    "古い .xls 形式、パスワードがかかったファイル、壊れたファイルは読み込めません。"
+    "Excelで .xlsx として保存し直してください。"
+)
+EXCEL_NOT_WORKBOOK = "そのファイルはExcelのブックではありませんでした。拡張子が .xlsx のExcelファイルを選んでください。"
+EXCEL_CANNOT_OPEN = "ファイルを開けませんでした。{error}"
+EXCEL_CANNOT_READ = "Excelのファイルとして開けませんでした。{error}"
+EXCEL_NO_LIBRARY = (
+    "Excelを読み込むための機能が見つかりません。"
+    "アプリのファイルが完全に展開されているか確認してください。"
+)
+EXCEL_NOTHING = "セルQ10に内容があるシートはありませんでした。"
+EXCEL_IMPORTED = "{count}件を読み込みました（新規 {new}件、上書き {replaced}件）：{names}"
+EXCEL_REPLACED_MARK = "（上書き）"
+EXCEL_AND_MORE = "ほか{count}件"
+EXCEL_REPLACED_LIST = "上書きしたシート：{names}"
+EXCEL_SKIPPED = "名前をファイル名にできないシートが {count} 枚あり、読み込みませんでした。"
+EXCEL_SKIPPED_SAME_NAME = "シート「{sheet}」は「{other}」と同じファイル名になるため、読み込みませんでした。"
+EXCEL_SKIPPED_SAME_MORE = "同じように読み込まなかったシートがほか {count} 枚あります。"
+EXCEL_FAILED_SHEETS = "{count}件は読み込めませんでした（{names}）：{error}"
+EXCEL_LOCKED_HINT = "ファイルがほかのプログラムで開いている場合は、閉じてからもう一度読み込んでください。"
+
 # -- draft (unfinished wizard kept between launches) ---------------------------
 DRAFT_TITLE = "編集中のチャートがあります"
 DRAFT_TEXT_NEW = "入力途中の内容が残っています。"

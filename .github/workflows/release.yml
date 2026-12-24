@@ -53,7 +53,7 @@ jobs:
 
       # The exe is a windowed program: it prints nothing. Its answers are the
       # report file and the exit code. The report is the verdict.
-      - name: Smoke test (the exe checks a chart through its worker and saves a CSV)
+      - name: Smoke test (the exe checks a chart through its worker, saves a CSV, reads an Excel file)
         run: |
           $result = Join-Path $PWD "smoke.json"
           $exe = Join-Path $PWD "dist/$env:APP/$env:APP.exe"
