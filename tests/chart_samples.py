@@ -1,6 +1,9 @@
 """Sample chart files used by the tests. They are written to a temporary
 folder and checked by the real worker process, exactly like a trainee's."""
 
+import os
+import time
+
 SINE = '''"""Sine vs clock - clk: 0.04 s period. sin: analog sine, period 0.1 s."""
 import math
 from chartlib import Chart
@@ -36,6 +39,7 @@ def chart():
 '''
 NOT_A_CHART = 'print("this is not a chart")\n'
 FOREVER = "while True:\n    pass\n"
+SLOW = "import time\ntime.sleep(3)\n" + SINE   # keeps its check in flight for a few seconds
 
 # -- charts in the form chatbot.md asks for now: one step for the whole chart --
 
@@ -59,4 +63,48 @@ def write_chart(folder, stem, text):
     """Write timingchart_<stem>.py into the charts folder."""
     path = folder / f"timingchart_{stem}.py"
     path.write_text(text, encoding="utf-8")
+    return path
+
+
+LONG_AGO = time.time() - 3600     # every test chart is older than "now"
+
+
+def chart_named(folder, stem, title, age):
+    """A chart with a title of its own, `age` seconds older than the newest one.
+
+    The times are set on purpose: files written one after the other in a test
+    may well share a timestamp (on Windows or with a coarse file clock), and
+    which of them is "newest" would then be luck.
+    """
+    path = write_chart(folder, stem, SINE.replace("Sine vs clock", title))
+    stamp = LONG_AGO - age
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+# -- an Excel file with a chart per sheet, the code in cell Q10 -----------------
+
+BOOK = {                       # sheet name: what its cell Q10 holds
+    "sine": FENCED,            # code in a fence, as a chatbot returns it
+    "ファン ON-OFF": STEPPED,   # Japanese is kept in the file name
+    "empty": None,             # nothing in the cell
+    "blank": "  \n ",          # nothing but whitespace
+    "broken": BROKEN_SYNTAX,   # not a chart: still imported, and its check says so
+}
+
+
+def write_workbook(path, sheets=None, hidden=()):
+    """An .xlsx with a sheet per entry of {sheet name: cell Q10} (BOOK by default)."""
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for name, q10 in (BOOK if sheets is None else sheets).items():
+        if q10 is not None:
+            book.create_sheet(name)["Q10"] = q10
+        else:
+            book.create_sheet(name)
+    for name in hidden:
+        book[name].sheet_state = "hidden"
+    book.save(path)
     return path
